@@ -202,6 +202,16 @@ const OUT = require('path').resolve(__dirname, 'out'); require('fs').mkdirSync(O
     await page.emulateMedia({ colorScheme: 'light' }); }
   ok(!(await overflow()), 'no horizontal overflow on meals');
   await page.screenshot({ path: OUT + '/shot-meals.png', fullPage: true });
+  // More dishes (2026-11-20): swap lunch and snack until a new dish shows; long names wrap without overflow in both themes
+  { const NEWN = /Sweet & sour|Pepper steak|chow mein|roti|burrito bowl|fajita|omelette|breakfast wrap|Tofu scramble|peanut punch|Egg sandwich|roasted chickpeas/i;
+    let found = '';
+    for (const slot of ['l', 'd', 'b', 's']) { for (let i = 0; i < 40 && !found; i++) { const names = await page.$$eval('.card:not(.builder) .mhead h3', a => a.map(x => x.textContent)); found = names.find(n => NEWN.test(n)) || ''; if (found) break; const b = page.locator(`[data-act=swap][data-slot=${slot}]`).first(); if (!(await b.count())) break; await b.click(); } if (found) break; }
+    ok(!!found, 'a new dish shows on Meals after swapping: ' + found);
+    ok(!(await overflow()), 'no overflow with the new dish names');
+    const card = page.locator('.card:not(.builder)', { has: page.locator('.mhead h3', { hasText: found }) }).first();
+    ok(await card.locator('.dishpic').count() === 1, 'new dish has its picture');
+    await card.scrollIntoViewIfNeeded(); await page.screenshot({ path: OUT + '/shot-meals-new.png' });
+    await page.emulateMedia({ colorScheme: 'dark' }); ok(!(await overflow()), 'no overflow with new dishes in dark'); await page.screenshot({ path: OUT + '/shot-meals-new-dark.png' }); await page.emulateMedia({ colorScheme: 'light' }); }
   // shop + price edit
   await page.click('nav [data-tab=shop]');
   const totalBefore = await page.locator('.kpi .v').first().innerText();

@@ -649,6 +649,46 @@ const proSig = (async () => {
   }
   ok(n > 100, 'checked pictures for ' + n + ' planned meals');
 })();
+// More dishes and cuisines (2026-11-20 night): Chinese-Jamaican, Indian-Caribbean, Mexican-style, breakfasts and snacks
+(function () {
+  const NEW = ['m_sweetsour', 'm_peppersteak', 'm_chowmein', 'm_curryroti', 'm_channaroti', 'm_burritobowl', 'm_fajita', 'b_omelette', 'b_eggwrap', 'b_tofuscramble', 's_peanutpunch', 's_eggsandwich', 's_roastchickpeas'];
+  const byId = Object.fromEntries(OM.MEALS.map(m => [m.id, m]));
+  ok(new Set(OM.MEALS.map(m => m.id)).size === OM.MEALS.length, 'dish ids are unique');
+  for (const id of NEW) {
+    const m = byId[id]; ok(!!m, 'new dish ' + id + ' exists');
+    if (!m) continue;
+    ok(m.how && m.how.length > 60, id + ' has a how-to');
+    ok([...m.pr, ...m.cb, ...m.fx.map(f => f[0]), ...m.fx.filter(f => f[3]).map(f => f[3])].every(i => OM.ING[i] && OM.PRICES.JM.items[i] && OM.PRICES.US.items[i]), id + ' uses only priced foods (JM and US)');
+  }
+  ok(OM.MEALS.filter(m => m.slot === 'b').length >= 17 && OM.MEALS.filter(m => m.slot === 's').length >= 14 && OM.MEALS.filter(m => m.slot === 'ld').length >= 33, 'more breakfasts, snacks and main dishes');
+  // who sees them, and the names match the food
+  const seen = {}, seenUS = new Set();
+  for (const region of ['JM', 'US']) for (const diet of ['none', 'vegetarian', 'vegan']) for (const budget of [1, 2, 3]) {
+    const p = { ...base, region, diet, budget }, T0 = OM.calcTargets(p), pt0 = OM.priceTable(p, {});
+    for (let i = 0; i < 60; i++) for (const m of OM.planDay(OM.addDays('2026-11-16', i), p, T0, pt0, {}).meals) {
+      if (m.empty || !NEW.includes(m.tpl.id)) continue;
+      seen[m.tpl.id] = (seen[m.tpl.id] || 0) + 1; if (region === 'US') seenUS.add(m.tpl.id);
+      ok(!/[{}]/.test(m.name), 'name filled in: ' + m.name);
+      ok(Math.abs(m.tot.k / m.kT - 1) < 0.15, m.tpl.id + ' sized to the meal (' + Math.round(m.tot.k) + ' of ' + Math.round(m.kT) + ' kcal)');
+      if (m.tpl.id === 'm_channaroti') ok(m.protId === 'soya' ? /soya/.test(m.name) : /potato/.test(m.name), 'channa name matches the protein');
+      if (m.tpl.id === 'm_chowmein') ok(m.protId === 'egg' ? /^Egg/.test(m.name) : /^Chicken/.test(m.name), 'chow mein name matches the protein');
+      if (m.tpl.id === 'b_omelette' || m.tpl.id === 'b_tofuscramble') ok(/callaloo|spinach/i.test(m.name), 'greens named: ' + m.name);
+    }
+  }
+  for (const id of NEW) ok(seen[id] > 0, 'new dish ' + id + ' turns up in plans');
+  for (const id of ['m_sweetsour', 'm_peppersteak', 'm_curryroti', 'm_channaroti', 's_peanutpunch']) ok(!seenUS.has(id), id + ' stays on Jamaican-style plans');
+  for (const id of ['m_chowmein', 'm_burritobowl', 'b_omelette', 's_eggsandwich']) ok(seenUS.has(id), id + ' also on US plans');
+  // allergies and diets: roti, chow mein and wraps never for gluten-free; peanut punch never with a peanut or dairy allergy
+  const ids = (p, n) => { const s2 = new Set(), T0 = OM.calcTargets(p), pt0 = OM.priceTable(p, {}); for (let i = 0; i < n; i++) OM.planDay(OM.addDays('2026-11-16', i), p, T0, pt0, {}).meals.forEach(m => { if (!m.empty) s2.add(m.tpl.id); }); return s2; };
+  for (const region of ['JM', 'US']) {
+    const gf = ids({ ...base, region, allergies: ['gluten'] }, 60); ok(!['m_curryroti', 'm_channaroti', 'm_chowmein', 'm_fajita', 'b_eggwrap', 's_eggsandwich'].some(i => gf.has(i)), 'no roti, noodles, wraps or bread dishes when gluten-free (' + region + ')');
+    for (const al of ['peanut', 'dairy']) ok(!ids({ ...base, region, allergies: [al] }, 60).has('s_peanutpunch'), 'no peanut punch with ' + al + ' allergy (' + region + ')');
+    const egg = ids({ ...base, region, allergies: ['egg'] }, 60); ok(!['b_omelette', 'b_eggwrap', 's_eggsandwich'].some(i => egg.has(i)), 'no egg dishes with an egg allergy (' + region + ')');
+    const vg = ids({ ...base, region, diet: 'vegan' }, 60); ok(!['m_sweetsour', 'm_chowmein', 'm_burritobowl', 'b_omelette', 's_peanutpunch', 's_eggsandwich'].some(i => vg.has(i)), 'vegan plans get no meat, egg or milk dishes (' + region + ')');
+    const soy = ids({ ...base, region, diet: 'vegan', allergies: ['soy'] }, 60); ok(!soy.has('b_tofuscramble'), 'no tofu scramble with a soy allergy (' + region + ')');
+  }
+  ok(ids({ ...base, region: 'JM', diet: 'vegan' }, 60).has('m_channaroti') && ids({ ...base, region: 'JM', diet: 'vegan', allergies: ['soy'] }, 90).has('m_channaroti'), 'curry channa for vegans, with chickpeas only when soy is out');
+})();
 // Exchange rates: PRO uses the BOJ selling rate (no card fee); the Store uses the BOJ midpoint plus about 2%
 ok(OM.PRO.boj.rate > 140 && OM.PRO.boj.rate < 180 && /^\d{4}-\d{2}-\d{2}$/.test(OM.PRO.boj.date), 'PRO.boj is a plausible dated BOJ rate');
 ok(OM.STORE.fx >= OM.PRO.boj.rate && OM.STORE.fx <= OM.PRO.boj.rate * 1.04, 'Store FX is the BOJ rate plus a small card fee');
