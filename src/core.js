@@ -315,6 +315,52 @@ var OM = (function () {
     if (e.kind === 'a') return '12–15';
     return exp === 'advanced' ? '6–10' : exp === 'intermediate' ? '8–12' : '10–12';
   }
+  // Next-session weight from the last logged weight (added 2026-11-27).
+  // ACSM 2009 progression position stand: add 2–10% when every set reaches the top of the reps;
+  // here 2.5% for upper-body and 5% for lower-body lifts, at least one small plate step (2.5 kg / 5 lb).
+  // When that step is more than 10% (light dumbbells), add reps first (Plotkin 2022: adding reps grows muscle as well as adding load).
+  // Deload weeks use the phase's own number (80%, PRO 75%). Nothing here changes calories or targets.
+  var LOWER_PATTERNS = ['squat', 'hinge', 'lunge', 'glute'];
+  function parseLoad(v, unit) {
+    var m = String(v == null ? '' : v).match(/(\d+(?:[.,]\d+)?)\s*(kg|kgs|kilos?|lb|lbs|pounds?)?/i);
+    if (!m) return null;
+    var w = parseFloat(m[1].replace(',', '.'));
+    if (!(w > 0) || w > 1000) return null;
+    var u = m[2] ? (/^k/i.test(m[2]) ? 'kg' : 'lb') : (unit === 'lb' ? 'lb' : 'kg');
+    return { w: w, u: u };
+  }
+  function fmtLoad(w, u) { return (Math.round(w * 10) / 10).toString() + ' ' + u; }
+  function topReps(reps) { var m = String(reps || '').match(/(\d+)\s*(?:–|-)\s*(\d+)/); return m ? +m[2] : null; }
+  // o: { ex, last: {v, d}, prev: {v, d} | null, unit: 'kg' | 'lb', deload: bool (this session), lastDeload: bool,
+  //      setsDone: number | null, setsPlanned: number | null, reps: '8–12', pro: bool }
+  function nextLoad(o) {
+    if (!o || !o.ex || !o.last || (o.ex.kind !== 'c' && o.ex.kind !== 'a')) return null;
+    var L = parseLoad(o.last.v, o.unit); if (!L) return null;
+    var step = L.u === 'lb' ? 5 : 2.5, was = fmtLoad(L.w, L.u);
+    if (o.deload) {
+      var pct = o.pro ? 0.75 : 0.8, dw = Math.round(L.w * pct / step) * step;
+      if (dw <= 0 || dw >= L.w) return { kind: 'deload', w: L.w, u: L.u, text: 'Lighter week: keep ' + was + ' but do fewer sets and stop well short of failure.' };
+      return { kind: 'deload', w: dw, u: L.u, text: 'Lighter week: about ' + fmtLoad(dw, L.u) + ' (' + Math.round(pct * 100) + '% of your last ' + was + ').' };
+    }
+    if (o.lastDeload) {
+      var P0 = o.prev ? parseLoad(o.prev.v, o.unit) : null;
+      if (P0 && P0.u === L.u && P0.w > L.w) return { kind: 'back', w: P0.w, u: P0.u, text: 'Back to your usual weight: ' + fmtLoad(P0.w, P0.u) + ' (last week was the lighter deload week).' };
+      return { kind: 'same', w: L.w, u: L.u, text: 'Last time was the lighter week. Go back to the weight you used before it.' };
+    }
+    if (o.setsDone != null && o.setsPlanned && o.setsDone < o.setsPlanned) {
+      return { kind: 'same', w: L.w, u: L.u, text: 'Stay at ' + was + ' until you finish all ' + o.setsPlanned + ' sets.' };
+    }
+    var lower = o.ex.patterns.some(function (p) { return LOWER_PATTERNS.indexOf(p) >= 0; });
+    var up = Math.round(L.w * (lower ? 1.05 : 1.025) / step) * step;
+    if (up - L.w < 0.02 * L.w - 1e-9) up += step; // ACSM: at least 2%
+    up = Math.max(L.w + step, up);
+    var top = topReps(o.reps), repTxt = top ? top + ' reps' : 'the top of the reps';
+    if ((up - L.w) / L.w > 0.10) {
+      return { kind: 'reps', w: L.w, u: L.u, text: 'Stay at ' + was + ' and add a rep or two each time. Move up to ' + fmtLoad(up, L.u) + ' once every set reaches ' + repTxt + ' with good form.' };
+    }
+    return { kind: 'up', w: up, u: L.u, text: 'Try ' + fmtLoad(up, L.u) + ' if every set reached ' + repTxt + ' last time. If not, stay at ' + was + '.' };
+  }
+
   function restFor(e, exp) {
     if (e.kind === 't' || e.kind === 'm') return 30;
     if (e.kind === 'a') return 60;
@@ -582,10 +628,10 @@ var OM = (function () {
         cornmeal: { u: '400 g bag (Foska)', g: 400, pr: 169, store: 'Loshusan', src: 'Loshusan Supermarket online', date: 'Oct 2026', conf: 'store' },
         flour: { u: '1 kg bag (JF Mills)', g: 1000, pr: 369, store: 'Loshusan', src: 'Loshusan online J$368.58; CAC survey J$322–350', date: 'Oct 2026', conf: 'store' },
         bread: { u: '2 lb loaf (Holsum hard dough, sliced)', g: 907, pr: 580, store: 'Shoppers Fair (Mandeville)', src: 'Owner\'s shelf photo, Shoppers Fair: Holsum hard dough sliced 907 g J$580 (National natural bran 907 g J$590). CAC survey Jul 2026: National 2 lb J$560 at 9 outlets incl. Hi-Lo', date: '28 Oct 2026', conf: 'store' },
-        sweetpot: { u: 'per lb, weighed', g: 454, pr: 450, weighed: true, store: 'Market', src: 'Observer Market Bag, Coronation Market', date: '13 Nov 2026', conf: 'market' },
+        sweetpot: { u: 'per lb, weighed', g: 454, pr: 400, weighed: true, store: 'Market', src: 'Observer Market Bag, Santa Cruz Market, St Elizabeth (Coronation Market was J$450 on 13 Nov)', date: '20 Nov 2026', conf: 'market' },
         yam: { u: 'per lb, weighed', g: 454, pr: 500, weighed: true, store: 'Market', src: 'Observer Market Bag, Coronation Market', date: 'Aug 2026', conf: 'market' },
         gbanana: { u: 'per lb, weighed', g: 454, pr: 150, weighed: true, store: 'Market', src: 'Spanish Town Market J$400 a hand (about 1.4 kg), converted', date: 'Jul 2026', conf: 'market' },
-        ipotato: { u: 'per lb, weighed', g: 454, pr: 300, weighed: true, store: 'Market', src: 'Observer Market Bag, Coronation Market (up from J$250)', date: '13 Nov 2026', conf: 'market' },
+        ipotato: { u: 'per lb, weighed', g: 454, pr: 300, weighed: true, store: 'Market', src: 'Observer Market Bag, Santa Cruz Market, St Elizabeth (same as Coronation Market on 13 Nov)', date: '20 Nov 2026', conf: 'market' },
         redpeas: { u: '1 lb bag', g: 454, pr: 650, store: 'Estimate', src: 'Online grocers J$250–882/lb; check your supermarket', date: 'Oct 2026', conf: 'estimate' },
         broadbeans: { u: '400 g tin (Lasco)', g: 400, pr: 290, store: 'Kingston supermarkets incl. Hi-Lo', src: 'CAC survey J$267–314', date: 'Jul 2026', conf: 'survey' },
         chicken: { u: 'whole frozen chicken (about 1.8 kg)', g: 1800, pr: 1710, store: 'Hi-Lo, Loshusan, PriceSmart and others', src: 'CAC survey J$849–1,033/kg (Jul 2026); agriculture ministry supermarket survey incl. Hi-Lo, Loshusan and PriceSmart J$849–950/kg', date: 'Jul 2026', conf: 'survey' },
@@ -598,11 +644,11 @@ var OM = (function () {
         milk: { u: '1 L carton', g: 1030, pr: 700, store: 'Estimate', src: 'Price guide, March 2026; check your supermarket', date: 'Mar 2026', conf: 'estimate' },
         callaloo: { u: '1 bundle (about 450 g)', g: 450, pr: 290, store: 'Estimate', src: 'MyVoice crop tracker J$638/kg retail', date: '13 Oct 2026', conf: 'estimate' },
         cabbage: { u: '1 head (about 1 kg)', g: 1000, pr: 900, store: 'Estimate', src: 'Reported J$500–1,400 a head in October (drought)', date: 'Oct 2026', conf: 'estimate' },
-        carrot: { u: '1 lb bag', g: 454, pr: 400, store: 'Market', src: 'Observer Market Bag, Coronation Market J$400/lb', date: '13 Nov 2026', conf: 'market' },
-        tomato: { u: 'per lb, weighed', g: 454, pr: 300, weighed: true, store: 'Market', src: 'Observer Market Bag, Coronation Market', date: '13 Nov 2026', conf: 'market' },
-        onion: { u: '3 lb bag', g: 1361, pr: 750, store: 'Estimate', src: 'J$250/lb at Coronation Market (Observer Market Bag), converted', date: '13 Nov 2026', conf: 'estimate' },
+        carrot: { u: '1 lb bag', g: 454, pr: 400, store: 'Market', src: 'Observer Market Bag, Santa Cruz Market, St Elizabeth J$400/lb', date: '20 Nov 2026', conf: 'market' },
+        tomato: { u: 'per lb, weighed', g: 454, pr: 400, weighed: true, store: 'Market', src: 'Observer Market Bag, Santa Cruz Market, St Elizabeth (Coronation Market was J$300 on 13 Nov)', date: '20 Nov 2026', conf: 'market' },
+        onion: { u: '3 lb bag', g: 1361, pr: 900, store: 'Estimate', src: 'J$300/lb at Santa Cruz Market, St Elizabeth (Observer Market Bag), converted', date: '20 Nov 2026', conf: 'estimate' },
         scallion: { u: '1 bundle (about 100 g)', g: 100, pr: 70, store: 'Estimate', src: 'J$300/lb at Coronation Market (Observer Market Bag), converted', date: '23 Oct 2026', conf: 'estimate' },
-        pumpkin: { u: 'per lb, weighed', g: 454, pr: 400, weighed: true, store: 'Market', src: 'Observer Market Bag, Coronation Market', date: 'Aug 2026', conf: 'market' },
+        pumpkin: { u: 'per lb, weighed', g: 454, pr: 300, weighed: true, store: 'Market', src: 'Observer Market Bag, Santa Cruz Market, St Elizabeth', date: '20 Nov 2026', conf: 'market' },
         rbanana: { u: '1 hand (about 6, 700 g)', g: 700, pr: 500, store: 'Estimate', src: 'J$1,000 a dozen at Coronation Market, converted', date: 'Aug 2026', conf: 'estimate' },
         greekyog: { u: '1.13 kg tub (Chobani plain)', g: 1130, pr: 3100, tier: 3, store: 'JA Deals (online grocer)', src: 'JA Deals J$2,700 before GCT; usually at PriceSmart and the larger Hi-Lo and Loshusan stores', date: 'Oct 2026', conf: 'store' },
         cottage: { u: '16 oz tub (imported)', g: 454, pr: 1300, tier: 3, store: 'Estimate', src: 'No Jamaican shelf price found online; US price (US$2.87 for 24 oz) × import costs. Not every store stocks it: try PriceSmart or Hi-Lo', date: 'Oct 2026', conf: 'estimate' },
@@ -626,7 +672,7 @@ var OM = (function () {
         stewbeef: { u: '1 kg pack, boneless stew beef', g: 1000, pr: 1900, tier: 2, store: 'Hi-Lo, Loshusan, PriceSmart and other Kingston supermarkets', src: 'Agriculture ministry survey via CAC: boneless beef stew J$1,850–1,949/kg before GCT (week ending 21 Feb 2026)', date: 'Feb 2026', conf: 'survey' },
         fish: { u: 'per lb, weighed (snapper fryers)', g: 454, pr: 1020, weighed: true, tier: 2, store: 'Hi-Lo, Loshusan, PriceSmart and other Kingston supermarkets', src: 'Agriculture ministry survey via CAC: snapper fryers J$1,703–2,794/kg (about J$1,020/lb mid-range), week ending 21 Feb 2026', date: 'Feb 2026', conf: 'survey' },
         sourdough: { u: '1.5 lb loaf', g: 680, pr: 1200, tier: 3, store: 'Estimate', src: 'Bakery and supermarket sourdough is a premium loaf; check your store', date: 'Oct 2026', conf: 'estimate' },
-        lettuce: { u: 'per lb, weighed', g: 454, pr: 1200, weighed: true, tier: 2, store: 'Market', src: 'Observer Market Bag, Coronation Market J$1,200/lb (up from J$1,000)', date: '13 Nov 2026', conf: 'market' },
+        lettuce: { u: 'per lb, weighed', g: 454, pr: 700, weighed: true, tier: 2, store: 'Market', src: 'Observer Market Bag, Santa Cruz Market, St Elizabeth J$700/lb (Coronation Market was J$1,200 on 13 Nov)', date: '20 Nov 2026', conf: 'market' },
         cucumber: { u: 'per lb, weighed', g: 454, pr: 300, weighed: true, store: 'Estimate', src: 'Typical market price; check your market', date: 'Oct 2026', conf: 'estimate' },
         chickpeas: { u: '400 g tin (Grace)', g: 400, pr: 330, store: 'Estimate', src: 'Loshusan stocks Grace 400 g but its price is not readable online; estimated from tinned broad beans (CAC J$267–314). Check your store', date: 'Oct 2026', conf: 'estimate' }
       }
@@ -766,6 +812,7 @@ var OM = (function () {
   ];
   // What's new, newest first. The nightly improvement run adds an entry here.
   var CHANGES = [
+    { d: '2026-11-27', t: 'Next weight for every lift', b: ['Log the weight you lift and Today now tells you what to use next time, right under the exercise: a little more (usually 2.5 kg on upper-body lifts, about 5% on legs) when every set reached the top of the reps.', 'Didn\'t finish all your sets last time? It says to stay at the same weight. Light dumbbells where the next one up is a big jump? Add a rep or two first.', 'Deload weeks suggest about 80% of your last weight (75% on PRO), and the week after takes you back to your usual weight.', 'Market prices (Santa Cruz Market, 20 Nov): lettuce down to J$700/lb, sweet potato J$400/lb and pumpkin J$300/lb; tomatoes up to J$400/lb and onions J$300/lb. PRO invoices now use J$158.98 per US$ (Bank of Jamaica, 26 Nov).'] },
     { d: '2026-11-20', t: 'More dishes: Chinese, Indian and Mexican styles', b: ['New dinners: sweet & sour chicken, pepper steak, chicken or egg chow mein, curry chicken & potato with roti, curry channa with roti, chicken burrito bowl and chicken fajita wraps.', 'New breakfasts and snacks: callaloo omelette, egg & bean breakfast wrap, tofu scramble, homemade peanut punch (no condensed milk), egg sandwich and crunchy roasted chickpeas.', 'They use foods already on your shopping list, keep to your diet, allergies and budget, and are sized to your calories like every other meal. Tap Swap to find them.', 'Market prices (Coronation Market, 13 Nov): Irish potato up to J$300/lb and lettuce up to J$1,200/lb. PRO invoices now use J$159.35 per US$ (Bank of Jamaica, 19 Nov).'] },
     { d: '2026-11-13', t: 'Food pictures', b: ['Every meal now has a small drawing beside its name: a bowl, plate, stew pot, porridge, sandwich, pasta, salad, wrap, fruit or shake, so you can see the kind of dish at a glance.', 'Build my own meal shows the pictures on each base and on the meal you build.', 'Market prices (Coronation Market, 6 Nov): tomatoes J$300/lb, carrots J$400/lb and lettuce J$1,000/lb are cheaper; sweet potato, Irish potato and onions unchanged.', 'PRO invoices now use the Bank of Jamaica rate of J$159.07 per US$ (10 Nov).'] },
     { d: '2026-11-13', t: 'Goal fixes in one tap', b: ['When your goal and goal weight don\'t match, the note now has buttons to fix it: for example Set goal to 94 kg, Switch to Lose fat, or Use my current weight.', 'Lifted for a year or more and picked Build muscle at about the same weight? The plan now adds a small calorie surplus (usually 150–300 kcal a day) for a slow gain, because muscle comes slowly at maintenance once you have trained a while. New or returning lifters still build at maintenance.', 'When you pass your goal weight by more than 1 kg, tap Set goal to raise it and keep building.'] },
@@ -1093,7 +1140,7 @@ var OM = (function () {
   // Pricing per item: Amazon price + US sales tax, converted to J$; freight per lb; Jamaica Customs charges on CIF;
   // then the seller's markup on the landed cost, rounded up.
   var STORE = {
-    fx: 162, fxDate: '2026-11-19', fxNote: 'J$158.55 per US$ (Bank of Jamaica, 19 Nov 2026, the latest published rate on 20 Nov: J$159.35 per the Jamaica Observer Forex report of the BOJ daily trading summary; buying not given, so the midpoint uses the usual ~J$1.6 buy/sell spread) plus about 2% card fee',
+    fx: 161, fxDate: '2026-11-26', fxNote: 'J$158.18 per US$ (Bank of Jamaica, 26 Nov 2026, the latest published rate on 27 Nov: J$158.98 per the Jamaica Observer Forex report of the BOJ daily trading summary; buying not given, so the midpoint uses the usual ~J$1.6 buy/sell spread) plus about 2% card fee',
     freightPerLb: 600, freightNote: 'Freight forwarder rate, J$600 per lb (owner)',
     usSalesTax: 0.07, usTaxNote: 'Miami-Dade sales tax 7% on Amazon orders to a Florida forwarder; refundable through tax-exempt@amazon.com with the airway bill',
     duty: 0.20, gct: 0.15, scf: 0.003, envLevy: 0.0085, stampDuty: 100, stampOver: 5500,
@@ -1225,7 +1272,7 @@ var OM = (function () {
   // The app checks the signature with this public key, so links cannot be made up or edited.
   var PRO = {
     priceUsd: 10, graceDays: 3, graceEveryDays: 30, remindDays: 5,
-    boj: { rate: 159.35, date: '2026-11-19', note: 'Bank of Jamaica weighted average selling rate, 19 Nov 2026 (the latest published on 20 Nov, via the Jamaica Observer Forex report)' },
+    boj: { rate: 158.98, date: '2026-11-26', note: 'Bank of Jamaica rate, 26 Nov 2026 (the latest published on 27 Nov, via the Jamaica Observer Forex report of the BOJ daily trading summary)' },
     bank: { holder: 'CARGILL BROWN', bank: 'Scotiabank', type: 'Chequing', number: '90605 000606999', currency: 'JMD' },
     paypal: 'Cargill.brown@gmail.com', // owner's PayPal (US$)
     lynk: '', // owner's Lynk username (J$ at the BOJ rate); when set, Lynk is offered first
@@ -1504,7 +1551,7 @@ var OM = (function () {
     candidates: candidates, EX: EX, ING: ING, PRICES: PRICES, MEALS: MEALS, SLOTS: SLOTS, TOPUP: TOPUP,
     BUDGETS: BUDGETS, LIKEABLE: LIKEABLE, budgetTier: budgetTier, cuisineOf: cuisineOf, ingName: ingName, weekCostByTier: weekCostByTier, mealCtx: mealCtx,
     priceTable: priceTable, planDay: planDay, shoppingList: shoppingList, excludedTags: excludedTags,
-    trend: trend, suggestAdjust: suggestAdjust, GOAL_PICKS: GOAL_PICKS, goalFromWeight: goalFromWeight, goalPickOf: goalPickOf, goalCheck: goalCheck, DISH_PICS: DISH_PICS, DISH_PIC: DISH_PIC, BASE_PIC: BASE_PIC, dishPic: dishPic, CHANGES: CHANGES, changeKey: changeKey, unseenChanges: unseenChanges, BUILD: BUILD, buildChoices: buildChoices, cleanDef: cleanDef, builtMeal: builtMeal, exportCode: exportCode, parseDataCode: parseDataCode, dataSummary: dataSummary, PRO_PHASES: PRO_PHASES, weeklyVolume: weeklyVolume, PRO: PRO, PRO_METHODS: PRO_METHODS, addMonths: addMonths, newProId: newProId, proJmd: proJmd, invoiceNo: invoiceNo, proProofText: proProofText, parseProof: parseProof, proCanon: proCanon, proLink: proLink, parseProLink: parseProLink, proVerify: proVerify, proSign: proSign, proStatus: proStatus, graceAllowed: graceAllowed, nextPeriod: nextPeriod, compactDate: compact, proPayMethods: proPayMethods, expandDate: expand, niceDay: niceDay, PRO_FIELDS: PRO_FIELDS,
+    trend: trend, suggestAdjust: suggestAdjust, nextLoad: nextLoad, parseLoad: parseLoad, topReps: topReps, GOAL_PICKS: GOAL_PICKS, goalFromWeight: goalFromWeight, goalPickOf: goalPickOf, goalCheck: goalCheck, DISH_PICS: DISH_PICS, DISH_PIC: DISH_PIC, BASE_PIC: BASE_PIC, dishPic: dishPic, CHANGES: CHANGES, changeKey: changeKey, unseenChanges: unseenChanges, BUILD: BUILD, buildChoices: buildChoices, cleanDef: cleanDef, builtMeal: builtMeal, exportCode: exportCode, parseDataCode: parseDataCode, dataSummary: dataSummary, PRO_PHASES: PRO_PHASES, weeklyVolume: weeklyVolume, PRO: PRO, PRO_METHODS: PRO_METHODS, addMonths: addMonths, newProId: newProId, proJmd: proJmd, invoiceNo: invoiceNo, proProofText: proProofText, parseProof: parseProof, proCanon: proCanon, proLink: proLink, parseProLink: parseProLink, proVerify: proVerify, proSign: proSign, proStatus: proStatus, graceAllowed: graceAllowed, nextPeriod: nextPeriod, compactDate: compact, proPayMethods: proPayMethods, expandDate: expand, niceDay: niceDay, PRO_FIELDS: PRO_FIELDS,
     STORE: STORE, PRODUCTS: PRODUCTS, productById: productById, variantOf: variantOf, cartKey: cartKey, parseKey: parseKey, normalizeCart: normalizeCart, amazonLink: amazonLink, itemTitle: itemTitle, orderId: orderId, orderUrl: orderUrl, parseOrder: parseOrder, orderSummary: orderSummary, waSafe: waSafe, PRODUCT_PRICES_NOTE: PRODUCT_PRICES_NOTE, PRICE_CONF: PRICE_CONF, priceCheck: priceCheck, landed: landed, productView: productView, orderText: orderText, slotOptions: slotOptions, LOSS_RATE: LOSS_RATE
   };
 })();

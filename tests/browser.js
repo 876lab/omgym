@@ -94,6 +94,7 @@ const OUT = require('path').resolve(__dirname, 'out'); require('fs').mkdirSync(O
   ok(await page.isHidden('#sheet'), 'sheet closes');
   ok(!(await page.isVisible('text=You are looking at an example plan')), 'example banner gone');
   const prof = await page.evaluate(() => JSON.parse(localStorage.getItem('omgym-state-v1')).profile);
+  const setupState = await page.evaluate(() => localStorage.getItem('omgym-state-v1'));
   ok(prof.sex === 'male' && prof.weightKg === 92 && prof.days.length === 4 && prof.injuries[0] === 'knees', 'profile saved ' + JSON.stringify(prof.days));
   ok(prof.goalPick === 'lose', 'goal pick saved');
   // workout interactions (today may be a rest day)
@@ -548,6 +549,46 @@ const OUT = require('path').resolve(__dirname, 'out'); require('fs').mkdirSync(O
     await pp.screenshot({ path: OUT + '/shot-store-paused-dark.png' });
     ok(!(await pp.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)), 'paused Store fits a phone');
     await pctx.close();
+  }
+  // Next weight on Today (2026-11-27): built from the last logged weight and the sets ticked that day
+  {
+    const saved = setupState;
+    const nctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+    const np = await nctx.newPage(); np.on('pageerror', e => errors.push(e.message));
+    await np.route(/fonts\.(googleapis|gstatic)\.com/, r => r.abort());
+    await np.goto(url);
+    const info = await np.evaluate((saved) => {
+      const s = JSON.parse(saved), d0 = new Date(), today = d0.getFullYear() + '-' + String(d0.getMonth() + 1).padStart(2, '0') + '-' + String(d0.getDate()).padStart(2, '0');
+      Object.assign(s.profile, { days: [OM.weekday(today)], style: 'weights', equipment: 'gym', experience: 'intermediate', parq: [], injuries: [] });
+      s.pro = null;
+      const w = OM.buildWorkout(today, s.profile, s.startDate, false, null);
+      let it = null; w.blocks.forEach(b => (b.items || []).forEach(x => { if (!it && x.ex.kind === 'c') it = x; }));
+      const lastD = OM.addDays(today, -7), lw = OM.buildWorkout(lastD, s.profile, s.startDate, false, null);
+      s.loads = { [it.ex.id]: { v: '60 kg', d: lastD, prev: null } };
+      s.days = { [lastD]: { sets: { [it.ex.id]: 9 }, habits: {}, done: true } };
+      localStorage.setItem('omgym-state-v1', JSON.stringify(s));
+      return { id: it.ex.id, deload: !!w.phase.deload, lastDeload: !lw.rest && !!lw.phase.deload, lastD };
+    }, saved);
+    await np.reload(); await np.click('nav [data-tab=today]');
+    const box = np.locator('.ex', { has: np.locator('#load-' + info.id) }).locator('.nextload');
+    ok(await box.count() === 1, 'Next weight shows under the lift with a logged weight');
+    const nt = await box.innerText();
+    if (info.deload) ok(/Lighter week: about 47\.5 kg/.test(nt), 'deload week suggests 80%: ' + nt);
+    else if (info.lastDeload) ok(/lighter week/i.test(nt), 'after a deload week: back to usual: ' + nt);
+    else ok(/Try 62\.5 kg/.test(nt) && /stay at 60 kg/.test(nt), 'all sets done → try 62.5 kg: ' + nt);
+    ok(await np.locator('.nextload').count() === 1, 'only lifts with a logged weight get a hint');
+    ok(!(await np.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)), 'Next weight fits a phone');
+    const exRow = np.locator('.ex', { has: np.locator('#load-' + info.id) }); await exRow.screenshot({ path: OUT + '/shot-nextload.png' });
+    await np.emulateMedia({ colorScheme: 'dark' });
+    const [fg, bg] = await box.evaluate(el => { const c = getComputedStyle(el); return [c.color, c.backgroundColor]; });
+    ok(fg !== bg && /rgb\((\d+)/.test(fg) && +fg.match(/rgb\((\d+)/)[1] > 150, 'Next weight readable in dark: ' + fg + ' on ' + bg);
+    await exRow.screenshot({ path: OUT + '/shot-nextload-dark.png' }); await np.emulateMedia({ colorScheme: 'light' });
+    if (!info.deload && !info.lastDeload) {
+      await np.evaluate((info) => { const s = JSON.parse(localStorage.getItem('omgym-state-v1')); s.days[info.lastD].sets[info.id] = 1; localStorage.setItem('omgym-state-v1', JSON.stringify(s)); }, info);
+      await np.reload(); await np.click('nav [data-tab=today]');
+      ok(/Stay at 60 kg until you finish all/.test(await box.innerText()), 'missed sets last time → stay at 60 kg');
+    }
+    await nctx.close();
   }
   ok(errors.length === 0, 'no page errors: ' + errors.join(' | '));
   console.log(`BROWSER PASS ${pass} FAIL ${fail}`); if (fail) process.exitCode = 1;

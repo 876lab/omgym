@@ -689,6 +689,51 @@ const proSig = (async () => {
   }
   ok(ids({ ...base, region: 'JM', diet: 'vegan' }, 60).has('m_channaroti') && ids({ ...base, region: 'JM', diet: 'vegan', allergies: ['soy'] }, 90).has('m_channaroti'), 'curry channa for vegans, with chickpeas only when soy is out');
 })();
+// Next weight from the last logged weight (2026-11-27): ACSM 2009 2–10% rule, reps first when the step is too big, deload 80% (PRO 75%)
+(() => {
+  const ex = id => OM.EX.find(e => e.id === id);
+  ok(OM.parseLoad('40 kg').w === 40 && OM.parseLoad('40 kg').u === 'kg', 'parse 40 kg');
+  ok(OM.parseLoad('90lbs').u === 'lb' && OM.parseLoad('90').u === 'kg' && OM.parseLoad('90', 'lb').u === 'lb', 'parse units and default unit');
+  ok(OM.parseLoad('22,5').w === 22.5, 'parse comma decimals');
+  ok(OM.parseLoad('red band') === null && OM.parseLoad('') === null && OM.parseLoad('0') === null, 'no number, no suggestion');
+  ok(OM.topReps('8–12') === 12 && OM.topReps('10-15') === 15 && OM.topReps('30–40 s') === 40, 'top of rep range');
+  const base0 = { last: { v: '60 kg', d: '2026-11-20' }, prev: null, unit: 'kg', deload: false, lastDeload: false, setsDone: 3, setsPlanned: 3, reps: '8–12', pro: false };
+  let r = OM.nextLoad({ ...base0, ex: ex('bench') });
+  ok(r.kind === 'up' && r.w === 62.5 && /62\.5 kg/.test(r.text) && /12 reps/.test(r.text) && /stay at 60 kg/.test(r.text), 'bench 60 kg → try 62.5 kg: ' + r.text);
+  r = OM.nextLoad({ ...base0, ex: ex('bbsquat'), last: { v: '100 kg' } });
+  ok(r.kind === 'up' && r.w === 105, 'squat 100 kg → 105 kg (5% lower body): ' + r.w);
+  r = OM.nextLoad({ ...base0, ex: ex('bbsquat'), last: { v: '135 lb' }, unit: 'kg' });
+  ok(r.u === 'lb' && r.w === 140, 'pounds keep pounds, 5 lb steps: ' + r.w);
+  r = OM.nextLoad({ ...base0, ex: ex('dbcurl'), last: { v: '10 kg' } });
+  ok(r.kind === 'reps' && r.w === 10 && /12\.5 kg/.test(r.text), 'light dumbbell: add reps first (step over 10%): ' + r.text);
+  r = OM.nextLoad({ ...base0, ex: ex('bench'), setsDone: 2 });
+  ok(r.kind === 'same' && r.w === 60 && /all 3 sets/.test(r.text), 'missed sets → stay');
+  r = OM.nextLoad({ ...base0, ex: ex('bench'), setsDone: null, setsPlanned: null });
+  ok(r.kind === 'up', 'unknown sets → conditional increase');
+  r = OM.nextLoad({ ...base0, ex: ex('bench'), deload: true });
+  ok(r.kind === 'deload' && r.w === 47.5 && /80%/.test(r.text), 'deload 80% of 60 → 47.5: ' + r.w);
+  r = OM.nextLoad({ ...base0, ex: ex('bench'), deload: true, pro: true });
+  ok(r.kind === 'deload' && r.w === 45 && /75%/.test(r.text), 'PRO deload 75% of 60 → 45');
+  r = OM.nextLoad({ ...base0, ex: ex('lateral'), last: { v: '2.5 kg' }, deload: true });
+  ok(r.kind === 'deload' && r.w === 2.5 && /fewer sets/.test(r.text), 'tiny weight in deload keeps the weight');
+  r = OM.nextLoad({ ...base0, ex: ex('bench'), last: { v: '47.5 kg' }, prev: { v: '60 kg' }, lastDeload: true });
+  ok(r.kind === 'back' && r.w === 60, 'after deload → back to the usual weight');
+  r = OM.nextLoad({ ...base0, ex: ex('bench'), last: { v: '47.5 kg' }, prev: null, lastDeload: true });
+  ok(r.kind === 'same' && /before it/.test(r.text), 'after deload with no earlier weight → plain advice');
+  ok(OM.nextLoad({ ...base0, ex: ex('plank') }) === null && OM.nextLoad({ ...base0, ex: ex('farmer') }) === null, 'no suggestion for core holds or carries');
+  ok(OM.nextLoad({ ...base0, ex: ex('bench'), last: { v: 'heavy' } }) === null, 'no suggestion for text loads');
+  // every increase is a real step and within the ACSM 2–10% range; every compound and isolation lift, kg and lb
+  let n = 0;
+  for (const e of OM.EX.filter(e => e.kind === 'c' || e.kind === 'a')) for (const u of ['kg', 'lb']) for (let w = u === 'lb' ? 5 : 2.5; w <= 300; w += u === 'lb' ? 5 : 2.5) {
+    const q = OM.nextLoad({ ...base0, ex: e, last: { v: w + ' ' + u } }); n++;
+    const step = u === 'lb' ? 5 : 2.5;
+    if (q.kind === 'up') { ok(q.w > w && (q.w - w) / w <= 0.10 + 1e-9 && (q.w - w) / w >= 0.02 - 1e-9, `${e.id} ${w}${u} up within 2–10% (${q.w})`); ok(Math.abs(q.w / step - Math.round(q.w / step)) < 1e-9, 'increase lands on a plate step'); }
+    else ok(q.kind === 'reps' && q.w === w, `${e.id} ${w}${u}: reps first`);
+    const dq = OM.nextLoad({ ...base0, ex: e, last: { v: w + ' ' + u }, deload: true });
+    ok(dq.kind === 'deload' && dq.w <= w, 'deload never heavier');
+  }
+  ok(n > 3000, 'next-weight sweep ran: ' + n);
+})();
 // Exchange rates: PRO uses the BOJ selling rate (no card fee); the Store uses the BOJ midpoint plus about 2%
 ok(OM.PRO.boj.rate > 140 && OM.PRO.boj.rate < 180 && /^\d{4}-\d{2}-\d{2}$/.test(OM.PRO.boj.date), 'PRO.boj is a plausible dated BOJ rate');
 ok(OM.STORE.fx >= OM.PRO.boj.rate && OM.STORE.fx <= OM.PRO.boj.rate * 1.04, 'Store FX is the BOJ rate plus a small card fee');
