@@ -156,6 +156,7 @@
     h += weekStrip(p, D);
     // workout
     h += '<section class="card hero">';
+    if (w.rest && w.note) h += '<p class="small pronote">' + esc(w.note) + '</p>';
     if (!w.rest) h += '<p class="small"><strong>' + esc(w.phase.name) + ':</strong> ' + esc(w.phase.note) + (w.caution ? ' Keep effort moderate until your doctor clears you.' : '') + '</p>';
     w.blocks.forEach(function (b, bi) {
       h += '<div class="block"><div class="blockhead"><h3>' + esc(b.title) + '</h3><span class="small muted num">' + b.minutes + ' min</span></div>';

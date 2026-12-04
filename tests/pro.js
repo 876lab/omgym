@@ -62,6 +62,26 @@ let pass = 0, fail = 0; const ok = (c, m) => { if (c) pass++; else { fail++; con
   const kcalPro = await page.locator('.stat .v').first().innerText();
   await page.click('nav [data-tab=today]');
   ok(/PRO Cut/i.test(await page.locator('#view').innerText()), 'Today shows PRO Cut');
+  // PRO rest day (2026-12-04): PRO marker, stretch routine with 2 × 30 s holds, fits a phone, readable in dark
+  {
+    const rd = page.locator('.week .wd:not(.train):not([disabled])');
+    if (await rd.count()) {
+      await rd.first().click(); await page.waitForTimeout(150);
+      const tv = await page.locator('#view').innerText();
+      ok(/PRO recovery day/i.test(tv) && /PRO Cut/i.test(await page.innerText('.dayhead')), 'PRO rest day keeps the PRO Cut marker');
+      ok(/PRO stretch routine/i.test(tv) && /2 × 30 s/.test(tv) && /60 s/.test(await page.innerText('.pronote')), 'PRO rest day shows the stretch routine and the 60 s note');
+      ok(!(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1)), 'PRO rest day fits a phone');
+      await page.emulateMedia({ colorScheme: 'dark' });
+      const c = await page.evaluate(() => { const e = document.querySelector('.pronote'); return [getComputedStyle(e).color, getComputedStyle(document.body).backgroundColor]; });
+      ok(c[0] !== c[1], 'PRO rest note readable in dark');
+      await page.screenshot({ path: OUT + '/shot-pro-rest-dark.png', fullPage: true });
+      await page.emulateMedia({ colorScheme: 'light' });
+      await page.screenshot({ path: OUT + '/shot-pro-rest.png', fullPage: true });
+      await page.click('nav [data-tab=today]');
+      const back = page.locator('[data-act=wday]').filter({ hasText: 'Back to today' });
+      if (await back.count()) await back.first().click();
+    } else ok(false, 'no rest day in the PRO test week strip');
+  }
   await page.click('nav [data-tab=food]'); let topSeen = false;
   for (let i = 0; i < 4 && !topSeen; i++) { topSeen = /PRO top-up/.test(await page.locator('#view').innerText()); if (!topSeen) await page.click('[data-act=fd][data-n="1"]'); }
   ok(topSeen, 'PRO meals include a protein top-up');

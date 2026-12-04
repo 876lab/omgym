@@ -489,6 +489,34 @@ ok(OM.trend(ws.slice(0, 3), '2026-10-21') === null, 'not enough data -> no trend
     const w = OM.buildWorkout(OM.addDays('2026-10-19', i), { ...adv, equipment: eq }, '2026-10-19', false, { phase: ph });
     if (!w.rest) ok(w.minutes >= 38 && w.minutes <= 47, `PRO session length ${w.minutes} ${eq} ${ph}`);
   }
+  // PRO rest days (2026-12-04): walk + mobility, 45 min, ACSM 60 s per muscle group, injury swaps, free plans unchanged
+  {
+    let restSeen = 0;
+    for (const ph of ['cut', 'bulk', 'maintain']) for (let i = 0; i < 14; i++) {
+      const d = OM.addDays('2026-10-19', i), w = OM.buildWorkout(d, adv, '2026-10-19', false, { phase: ph });
+      if (!w.rest) continue; restSeen++;
+      ok(w.pro && w.title === 'PRO recovery day', 'PRO rest day is marked PRO');
+      ok(w.minutes === 45 && w.blocks.reduce((a, b) => a + b.minutes, 0) === 45, 'PRO rest day adds up to 45 min');
+      const st = w.blocks.find(b => /stretch/i.test(b.title));
+      ok(st && st.lines.length >= 6, 'PRO rest day has a stretch routine');
+      ok(st.lines.filter(l => /× 30 s/.test(l)).every(l => /2 × 30 s/.test(l)), 'every held stretch is 2 × 30 s (about 60 s a muscle, ACSM)');
+      ok(/60 s/.test(w.note) && /never pain/.test(w.note), 'PRO rest note: 60 s per muscle, never pain');
+      const free = OM.buildWorkout(d, adv, '2026-10-19', false, null);
+      ok(free.rest && !free.pro && free.title === 'Active recovery' && free.blocks.length === 2, 'free rest day unchanged');
+      const bad = OM.buildWorkout(d, adv, '2026-10-19', false, { phase: 'nonsense' });
+      ok(!bad.pro && bad.title === 'Active recovery', 'unknown PRO phase: free rest day');
+      const all = (w2) => w2.blocks.flatMap(b => b.lines).join(' | ');
+      const sh = all(OM.buildWorkout(d, { ...adv, injuries: ['shoulders'] }, '2026-10-19', false, { phase: ph }));
+      ok(!/Doorway|Child/.test(sh) && /pain-free/.test(sh), 'shoulder injury: no doorway or overhead lat stretch');
+      const kn = all(OM.buildWorkout(d, { ...adv, injuries: ['knees'] }, '2026-10-19', false, { phase: ph }));
+      ok(!/Half-kneeling/.test(kn) && /Standing hip-flexor/.test(kn), 'knee injury: standing hip-flexor stretch');
+      const bk = all(OM.buildWorkout(d, { ...adv, injuries: ['back'] }, '2026-10-19', false, { phase: ph }));
+      ok(/Lying hamstring/.test(bk) && !/hinge at the hips/.test(bk), 'back injury: lying hamstring stretch');
+      const cw = OM.buildWorkout(d, adv, '2026-10-19', true, { phase: ph });
+      ok(cw.caution && /doctor/.test(cw.note), 'health-screen caution: PRO rest note says keep it easy');
+    }
+    ok(restSeen >= 6, 'PRO rest days checked: ' + restSeen);
+  }
   const vol = OM.weeklyVolume('2026-10-19', adv, '2026-10-19', false, { phase: 'bulk' });
   ok(vol.length === 8 && vol.every(v => v.sets >= 0) && vol.reduce((a, v) => a + v.sets, 0) > 40, 'weekly sets per muscle');
   const T = OM.calcTargets(adv, 0, { phase: 'cut', rate: 0.0075 }), want = -0.0075 * 85;

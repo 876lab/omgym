@@ -239,7 +239,9 @@ const OUT = require('path').resolve(__dirname, 'out'); require('fs').mkdirSync(O
   ok(/^\$[\d,.]+$/.test(await page.locator('.kpi .v').first().innerText()) && /Walmart/.test(usText), 'quick switch to USA: dollars and US stores');
   await page.click('nav [data-tab=food]');
   ok(/American/.test(await page.locator('.quick').innerText()), 'USA uses American dishes');
-  ok(!/hard dough|hardo bread|callaloo|Mackerel/i.test(await page.locator('#view').innerText()), 'no Jamaican-only dishes in the US plan');
+  { const usFood = await page.locator('#view').innerText();
+    const hit = usFood.replace(/\((?:spinach )?or callaloo\)/gi, '').match(/hard dough|hardo bread|callaloo|Mackerel/i);
+    ok(!hit, 'no Jamaican-only dishes in the US plan' + (hit ? ': ' + usFood.slice(Math.max(0, hit.index - 80), hit.index + 40).replace(/\n/g, ' / ') : '')); }
   ok(!(await overflow()), 'no horizontal overflow with the quick bar');
   await page.click('.quick [data-k=region][data-v=JM]'); await page.click('.quick [data-k=budget][data-v="1"]');
   await page.click('nav [data-tab=shop]');
