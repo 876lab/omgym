@@ -485,6 +485,51 @@ ok(OM.trend(ws.slice(0, 3), '2026-10-21') === null, 'not enough data -> no trend
   const comp = wPush.blocks.flatMap(b => b.items || []).filter(i => i.ex.kind === 'c');
   ok(wPush.pro && wPush.phase.rir === '0–1' && comp.every(i => i.reps === '5–8'), 'PRO cut push week: 0–1 reps in reserve, 5–8 reps');
   ok(OM.buildWorkout(OM.addDays('2026-10-19', 21), adv, '2026-10-19', true, { phase: 'cut' }).phase.rir === '1–2', 'health-screen caution keeps standard effort in PRO');
+  // PRO effort limit (2026-12-11): health-screen yes, pregnancy and under-18 switch off near-failure sets and heavy 5–8 reps
+  {
+    ok(OM.proEffortLimit(adv, false) === null, 'no effort limit for a healthy adult');
+    ok(OM.proEffortLimit(null, true) === null, 'no profile: no limit');
+    const cases = [
+      ['health', { ...adv, parq: [false, false, true] }, true],
+      ['pregnant', { ...adv, sex: 'female', pregnant: true }, true],
+      ['under18', { ...adv, age: 16 }, false],
+      ['health', { ...adv, age: 16, parq: [true] }, true] // health-screen reason wins
+    ];
+    for (const [reason, prof, caution] of cases) {
+      const L = OM.proEffortLimit(prof, caution);
+      ok(L && L.reason === reason && L.title === 'PRO effort is limited', 'effort limit reason ' + reason);
+      ok(/8–12 reps/.test(L.text) && /never close to failure/.test(L.text) && !/pain/.test(L.text), 'limit text names 8–12 reps and no failure: ' + reason);
+      ok(reason === 'health' ? /doctor/.test(L.text) && /Health check/.test(L.text) : reason === 'pregnant' ? /midwife/.test(L.text) && /maintenance/.test(L.text) : /coach/.test(L.text) && /maintenance/.test(L.text), 'limit text says what to do: ' + reason);
+      ok(reason === 'under18' ? !/intervals/.test(L.text) : /no hard intervals/.test(L.text), 'intervals mentioned only when caution swaps them: ' + reason);
+      let trainSeen = 0, restSeen2 = 0;
+      for (const ph of ['cut', 'bulk', 'maintain']) for (const eq of ['gym', 'dumbbells', 'bodyweight']) for (let i = 0; i < 42; i++) {
+        const w = OM.buildWorkout(OM.addDays('2026-10-19', i), { ...prof, equipment: eq }, '2026-10-19', caution, { phase: ph });
+        if (w.rest) { restSeen2++; ok(w.pro && w.title === 'PRO recovery day', 'limited PRO rest day still PRO'); continue; }
+        trainSeen++;
+        ok(w.pro && w.limit && w.limit.reason === reason, 'limited PRO workout carries the limit');
+        ok(!/0–1/.test(w.phase.rir) && ['2–3', '1–2', '3–4'].includes(w.phase.rir), 'limited PRO never near failure: ' + w.phase.rir);
+        const its = w.blocks.flatMap(b => b.items || []);
+        ok(its.filter(x => x.ex.kind === 'c' && !x.fill).every(x => x.reps === '8–12'), 'limited PRO main lifts 8–12 reps');
+        ok(its.every(x => x.reps !== '5–8'), 'no heavy 5–8 sets when limited');
+        ok(w.minutes >= 38 && w.minutes <= 47, 'limited PRO session length ' + w.minutes);
+        if (caution) ok(!w.blocks.some(b => b.cond && /hard/.test(b.lines[0])), 'limited PRO with caution: no hard intervals');
+      }
+      ok(trainSeen > 100 && restSeen2 > 50, 'limited PRO days checked: ' + trainSeen + '/' + restSeen2);
+    }
+    // healthy PRO unchanged, free plans never carry a limit
+    for (let i = 0; i < 42; i++) {
+      const d = OM.addDays('2026-10-19', i);
+      const w = OM.buildWorkout(d, adv, '2026-10-19', false, { phase: 'cut' });
+      if (!w.rest) ok(w.limit === null && w.blocks.flatMap(b => b.items || []).filter(x => x.ex.kind === 'c' && !x.fill).every(x => x.reps === '5–8'), 'healthy PRO cut keeps 5–8 reps');
+      const f = OM.buildWorkout(d, { ...adv, parq: [true] }, '2026-10-19', true, null);
+      if (!f.rest) ok(!f.limit && !f.pro, 'free plan with health-screen yes: no PRO limit object');
+      const f2 = OM.buildWorkout(d, { ...adv, age: 16 }, '2026-10-19', false, null);
+      if (!f2.rest) ok(!f2.limit, 'free under-18 plan: no PRO limit object');
+    }
+    // calories, floors and guardrails unchanged by the limit
+    const hc = OM.calcTargets({ ...adv, parq: [true] }, 0, { phase: 'cut', rate: 0.0075 });
+    ok(hc.pro === 'cut' && hc.caution && hc.kcal >= 1500 && hc.tdee - hc.kcal <= hc.tdee * 0.25 + 10, 'health-screen PRO cut keeps PRO calories inside the floor and cap');
+  }
   for (const eq of ['gym', 'dumbbells', 'bodyweight']) for (const ph of ['cut', 'bulk', 'maintain']) for (let i = 0; i < 42; i += 3) {
     const w = OM.buildWorkout(OM.addDays('2026-10-19', i), { ...adv, equipment: eq }, '2026-10-19', false, { phase: ph });
     if (!w.rest) ok(w.minutes >= 38 && w.minutes <= 47, `PRO session length ${w.minutes} ${eq} ${ph}`);

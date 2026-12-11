@@ -82,6 +82,32 @@ let pass = 0, fail = 0; const ok = (c, m) => { if (c) pass++; else { fail++; con
       if (await back.count()) await back.first().click();
     } else ok(false, 'no rest day in the PRO test week strip');
   }
+  // PRO effort limit (2026-12-11): a health-screen "yes" shows a clear note and switches off heavy, near-failure sets
+  {
+    ok(await page.locator('#prolimit').count() === 0, 'healthy PRO: no effort-limit note on Today');
+    ok(/5–8/.test((await page.locator('.hero .rx').allInnerTexts()).join(' ')), 'healthy PRO cut: 5–8 reps on Today');
+    const setParq = v => page.evaluate(v => { const s = JSON.parse(localStorage.getItem('omgym-state-v1')); s.profile.parq = [false, false, false, v, false, false, false]; localStorage.setItem('omgym-state-v1', JSON.stringify(s)); }, v);
+    await setParq(true); await page.reload(); await page.waitForTimeout(300);
+    await page.click('nav [data-tab=today]'); await page.waitForTimeout(150);
+    ok(await page.isVisible('#prolimit'), 'health-screen yes: effort-limit note on Today');
+    const lt = await page.innerText('#prolimit'), hero = await page.locator('.hero').innerText(), rx = (await page.locator('.hero .rx').allInnerTexts()).join(' | ');
+    ok(/PRO effort is limited/.test(lt) && /8–12 reps/.test(lt) && /doctor/.test(lt) && /Health check/.test(lt), 'note explains the limit and how to lift it');
+    ok(/8–12/.test(rx) && !/5–8/.test(rx) && !/0–1 reps in reserve/.test(rx), 'limited PRO: 8–12 reps, never 0–1 reps in reserve');
+    ok(!/Keep effort moderate until/.test(hero), 'no duplicate caution sentence under the note');
+    ok(/PRO Cut/i.test(await page.innerText('.dayhead')), 'limited PRO keeps the PRO Cut marker');
+    ok(!(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1)), 'effort-limit note fits a phone');
+    await page.emulateMedia({ colorScheme: 'dark' });
+    const c = await page.evaluate(() => { const e = document.querySelector('#prolimit'); const cs = getComputedStyle(e); return [cs.color, cs.backgroundColor]; });
+    ok(c[0] !== c[1], 'effort-limit note readable in dark');
+    await page.screenshot({ path: OUT + '/shot-pro-limit-dark.png', fullPage: true });
+    await page.emulateMedia({ colorScheme: 'light' });
+    await page.screenshot({ path: OUT + '/shot-pro-limit.png', fullPage: true });
+    await page.click('#probtn'); await page.waitForTimeout(150);
+    ok(await page.isVisible('#prolimit-plan') && /8–12 reps/.test(await page.innerText('#prolimit-plan')), 'PRO plan card shows the effort limit');
+    await setParq(false); await page.reload(); await page.waitForTimeout(300);
+    await page.click('nav [data-tab=today]'); await page.waitForTimeout(150);
+    ok(await page.locator('#prolimit').count() === 0, 'answer back to no: note gone');
+  }
   await page.click('nav [data-tab=food]'); let topSeen = false;
   for (let i = 0; i < 4 && !topSeen; i++) { topSeen = /PRO top-up/.test(await page.locator('#view').innerText()); if (!topSeen) await page.click('[data-act=fd][data-n="1"]'); }
   ok(topSeen, 'PRO meals include a protein top-up');

@@ -76,6 +76,7 @@ main { padding-block: 6px 120px; display: grid; gap: 18px; }
 .cardhead { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
 .pill { display: inline-block; font-size: 0.7rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; border-radius: 999px; padding: 3px 8px; background: var(--sunk); color: var(--muted); white-space: nowrap; }
 .armnote { margin: 12px 0 4px; }
+.prolimit { margin: 0 0 10px; overflow-wrap: break-word; }
 .pill.survey { background: var(--good-bg); color: var(--good); }
 .pill.market { background: var(--good-bg); color: var(--good); }
 .pill.retail { background: var(--sunk); color: var(--fg); }
@@ -90,7 +91,7 @@ main { padding-block: 6px 120px; display: grid; gap: 18px; }
 .quick .chip { min-height: 34px; padding: 5px 12px; font-size: 0.82rem; }
 .tiers { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .tier { appearance: none; text-align: left; display: grid; gap: 2px; border: 1.5px solid var(--line); background: var(--surface); color: var(--fg); border-radius: 12px; padding: 10px; cursor: pointer; min-width: 0; }
-.tier .v { font-family: var(--display); font-weight: 800; font-size: 1.05rem; overflow-wrap: anywhere; }
+.tier .v { font-family: var(--display); font-weight: 800; font-size: 1.05rem; overflow-wrap: break-word; }
 .tier.on { border-color: var(--iron); box-shadow: inset 0 0 0 1px var(--iron); }
 tr.topup td { background: var(--sunk); }
 
@@ -111,7 +112,7 @@ tr.topup td { background: var(--sunk); }
 .load { display: flex; align-items: center; gap: 6px; margin-left: auto; }
 .load input { width: 84px; padding: 6px 8px; border-radius: 8px; border: 1.5px solid var(--line); background: var(--bg); }
 .load .last { font-size: 0.78rem; color: var(--muted); }
-.nextload { grid-column: 1 / -1; padding: 6px 10px; border-radius: 8px; border-left: 3px solid var(--iron); background: var(--sunk); color: var(--fg); line-height: 1.35; overflow-wrap: anywhere; }
+.nextload { grid-column: 1 / -1; padding: 6px 10px; border-radius: 8px; border-left: 3px solid var(--iron); background: var(--sunk); color: var(--fg); line-height: 1.35; overflow-wrap: break-word; }
 .nextload strong { color: var(--iron); }
 
 .habits { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -177,7 +178,7 @@ nav.tabs button[aria-current="page"] { color: var(--iron); }
 .week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
 .wd { background: var(--surface); border-radius: 8px; padding: 6px 2px; display: grid; justify-items: center; align-content: start; gap: 2px; min-height: 62px; border: 2px solid transparent; }
 .wd .wl { font-size: 0.7rem; font-weight: 700; color: var(--muted); }
-.wd .wn { font-size: 0.62rem; line-height: 1.1; text-align: center; color: var(--muted); overflow-wrap: anywhere; }
+.wd .wn { font-size: 0.62rem; line-height: 1.1; text-align: center; color: var(--muted); overflow-wrap: break-word; }
 .wd.train .wn { color: var(--fg); font-weight: 700; }
 .wd .wt { font-size: 0.8rem; color: var(--iron); font-weight: 800; min-height: 1em; }
 .wd { appearance: none; font: inherit; color: inherit; cursor: pointer; }
@@ -260,7 +261,7 @@ textarea { width: 100%; font: inherit; font-size: 0.85rem; padding: 10px; border
 .invgrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 .payopt { display: grid; gap: 6px; padding: 10px 12px; border-radius: 10px; background: var(--sunk); }
 .payopt dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 12px; margin: 0; }
-.payopt dt { color: var(--muted); } .payopt dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+.payopt dt { color: var(--muted); } .payopt dd { margin: 0; font-weight: 600; overflow-wrap: break-word; }
 .paidline { background: var(--good-bg); color: var(--good); padding: 10px 12px; border-radius: 10px; }
 .vol { display: grid; gap: 6px; }
 .volrow { display: grid; grid-template-columns: 84px minmax(0, 1fr) 28px; gap: 10px; align-items: center; }

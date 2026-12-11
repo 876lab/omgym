@@ -141,7 +141,7 @@
     if (lw && !lw.rest) lw.blocks.forEach(function (b) { (b.items || []).forEach(function (x) { if (x.ex.id === it.ex.id) planned = x.sets; }); });
     var ld = lo.d && S.days[lo.d], done = ld && ld.sets ? (ld.sets[it.ex.id] || 0) : null;
     var prevRec = lr && typeof lr === 'object' ? (lo === lr ? lr.prev : null) : null;
-    return OM.nextLoad({ ex: it.ex, last: lo, prev: prevRec, unit: wUnit(), deload: !!w.phase.deload, lastDeload: !!(lw && !lw.rest && lw.phase.deload), setsDone: ld ? done : null, setsPlanned: planned, reps: it.reps, pro: !!w.pro });
+    return OM.nextLoad({ ex: it.ex, last: lo, prev: prevRec, unit: wUnit(), deload: !!w.phase.deload, lastDeload: !!(lw && !lw.rest && lw.phase.deload), setsDone: ld ? done : null, setsPlanned: planned, reps: it.reps, pro: !!w.pro && !w.limit });
   }
   function renderToday() {
     var p = P(), T = targets(), pt = prices(), D = workDay(), isToday = D === TODAY, future = D > TODAY;
@@ -157,7 +157,8 @@
     // workout
     h += '<section class="card hero">';
     if (w.rest && w.note) h += '<p class="small pronote">' + esc(w.note) + '</p>';
-    if (!w.rest) h += '<p class="small"><strong>' + esc(w.phase.name) + ':</strong> ' + esc(w.phase.note) + (w.caution ? ' Keep effort moderate until your doctor clears you.' : '') + '</p>';
+    if (!w.rest && w.limit) h += '<div class="flag warn prolimit" id="prolimit"><strong>' + esc(w.limit.title) + '.</strong> ' + esc(w.limit.text) + '</div>';
+    if (!w.rest) h += '<p class="small"><strong>' + esc(w.phase.name) + ':</strong> ' + esc(w.phase.note) + (w.caution && !w.limit ? ' Keep effort moderate until your doctor clears you.' : '') + '</p>';
     w.blocks.forEach(function (b, bi) {
       h += '<div class="block"><div class="blockhead"><h3>' + esc(b.title) + '</h3><span class="small muted num">' + b.minutes + ' min</span></div>';
       if (b.circuit) h += '<p class="small muted">Do one set of each exercise in order, then repeat the round.</p>';
@@ -665,7 +666,9 @@
     if (!plan.phase) return h + '<p class="small muted">Pick a phase to switch your calories, protein and training to PRO.</p></section>';
     if (isExample()) return h + '<p class="small muted">Set up your plan first so PRO can use your numbers.</p></section>';
     var T = targets();
-    if (!T.pro) h += '<div class="flag warn">Your health answers keep your plan at maintenance, so PRO phases are paused. Talk to your doctor first.</div>';
+    var lim = OM.proEffortLimit(p, T.caution);
+    if (lim) h += '<div class="flag warn prolimit" id="prolimit-plan"><strong>' + esc(lim.title) + '.</strong> ' + esc(lim.text) + '</div>';
+    else if (!T.pro) h += '<div class="flag warn">Your health answers keep your plan at maintenance, so PRO phases are paused. Talk to your doctor first.</div>';
     h += '<div class="stats"><div class="stat"><span class="label">Calories</span><span class="v num">' + T.kcal.toLocaleString() + '</span><span class="small muted">Maintenance ' + T.tdee.toLocaleString() + '</span></div><div class="stat"><span class="label">Protein</span><span class="v num">' + T.protein + ' g</span><span class="small muted">' + T.ppk + ' g per kg</span></div><div class="stat"><span class="label">Planned change</span><span class="v num">' + (T.plannedWeeklyKg > 0 ? '+' : '') + wt(T.plannedWeeklyKg, 2) + '/wk</span><span class="small muted">' + (T.floorApplied ? 'Held at the safe minimum' : T.goalType === 'lose' && T.plannedWeeklyKg > -T.proRate * p.weightKg + 0.01 ? 'Capped at 25% below maintenance' : 'On target') + '</span></div><div class="stat"><span class="label">Carbs · Fat</span><span class="v num">' + T.carbs + ' · ' + T.fat + ' g</span></div></div>';
     var mon = OM.addDays(TODAY, -((OM.weekday(TODAY) + 6) % 7));
     var vol = OM.weeklyVolume(mon, p, startDate(), T.caution, plan);
