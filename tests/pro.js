@@ -42,6 +42,8 @@ let pass = 0, fail = 0; const ok = (c, m) => { if (c) pass++; else { fail++; con
   await page.click('[data-act=pronew]');
   ok(!(await page.isVisible('#invoice')), 'invoice needs the 3+ years confirmation');
   await page.check('#pro-years'); await page.click('[data-act=pronew]');
+  ok(!(await page.isVisible('#invoice')), 'invoice needs the 18-or-over confirmation too');
+  await page.check('#pro-adult'); await page.click('[data-act=pronew]');
   const invTxt = await page.locator('#invoice').innerText();
   ok(/90605 000606999/.test(invTxt) && /CARGILL BROWN/.test(invTxt) && /Scotiabank/.test(invTxt) && new RegExp('J\\$' + (Math.round(10 * OM.PRO.boj.rate * 100) / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).replace('.', '\\.')).test(invTxt) && /US\$10\.00/.test(invTxt), 'invoice: Scotiabank details, J$ at BOJ rate, US$10');
   ok(!/GCT|tax/i.test(invTxt.replace(/Terms[\s\S]*/, '')), 'no tax lines on the invoice');
@@ -104,6 +106,22 @@ let pass = 0, fail = 0; const ok = (c, m) => { if (c) pass++; else { fail++; con
     await page.screenshot({ path: OUT + '/shot-pro-limit.png', fullPage: true });
     await page.click('#probtn'); await page.waitForTimeout(150);
     ok(await page.isVisible('#prolimit-plan') && /8–12 reps/.test(await page.innerText('#prolimit-plan')), 'PRO plan card shows the effort limit');
+    // 3-set cap with a full-sets switch at the user's own risk (owner decision 2026-12-14)
+    ok(/capped at 3 sets/.test(await page.innerText('#prolimit-plan')), 'limit note says main lifts are capped at 3 sets');
+    const fs = await page.innerText('#fullsets');
+    ok(/own risk/.test(fs) && /not medical advice/.test(fs) && /chest pain/.test(fs), 'full-sets disclaimer shown before switching');
+    await page.click('[data-act=fullsets][data-on="1"]'); await page.waitForTimeout(150);
+    let pd = await page.evaluate(() => JSON.parse(localStorage.getItem('omgym-pro')));
+    ok(/^\d{4}-\d{2}-\d{2}$/.test(pd.plan.fullSets) && pd.plan.phase === 'cut', 'full sets saved with the date accepted, phase kept');
+    ok(/Full sets are on/.test(await page.innerText('#fullsets')) && /4–5 sets/.test(await page.innerText('#prolimit-plan')), 'plan card shows full sets on');
+    ok(!(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1)), 'full-sets switch and invoice header fit a phone');
+    await page.screenshot({ path: OUT + '/shot-pro-fullsets.png', fullPage: true });
+    await page.click('[data-act=prophase][data-ph=maintain]'); await page.click('[data-act=prophase][data-ph=cut]');
+    pd = await page.evaluate(() => JSON.parse(localStorage.getItem('omgym-pro')));
+    ok(!!pd.plan.fullSets, 'switching phase keeps the full-sets choice');
+    await page.click('[data-act=fullsets][data-on="0"]'); await page.waitForTimeout(150);
+    pd = await page.evaluate(() => JSON.parse(localStorage.getItem('omgym-pro')));
+    ok(!pd.plan.fullSets && /Use full sets at my own risk/.test(await page.innerText('#fullsets')), 'back to 3 sets');
     await setParq(false); await page.reload(); await page.waitForTimeout(300);
     await page.click('nav [data-tab=today]'); await page.waitForTimeout(150);
     ok(await page.locator('#prolimit').count() === 0, 'answer back to no: note gone');

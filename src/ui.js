@@ -642,9 +642,14 @@
     var h = '<section class="card hero" id="pro-start"><h3>Get PRO</h3>';
     if (!open) {
       h += '<div class="formrow"><label class="f" for="pro-name">Your name</label><input id="pro-name" type="text" autocomplete="name" value="' + esc(PD.name || (S.profile && S.profile.name) || '') + '"></div>';
-      h += '<label class="tick small"><input type="checkbox" id="pro-years"> I have trained consistently for 3 years or more</label>';
-      h += '<p class="small muted">PRO plans run harder than the standard plan. If you\'re newer to training, the standard plan will serve you better.</p>';
-      h += '<div><button class="btn" data-act="pronew">Create my invoice</button></div>';
+      if (S.profile && S.profile.age < 18) {
+        h += '<div class="flag warn" id="pro-minor">PRO is for adults 18 and over. Your plan says you are under 18, so keep going with the standard plan: it is built for you.</div>';
+      } else {
+        h += '<label class="tick small"><input type="checkbox" id="pro-adult"> I am 18 or over</label>';
+        h += '<label class="tick small"><input type="checkbox" id="pro-years"> I have trained consistently for 3 years or more</label>';
+        h += '<p class="small muted">PRO plans run harder than the standard plan. If you\'re newer to training, the standard plan will serve you better.</p>';
+        h += '<div><button class="btn" data-act="pronew">Create my invoice</button></div>';
+      }
     } else {
       h += '<p>Invoice <strong>' + esc(open.no) + '</strong> is ready. Pay by ' + OM.proPayMethods().map(function (m) { return OM.PRO_METHODS[m]; }).join(' or ').replace(' or ', OM.proPayMethods().length > 2 ? ', ' : ' or ') + ', then send OMGym your payment screenshot on WhatsApp.</p>';
       h += renderInvoice(open);
@@ -666,8 +671,13 @@
     if (!plan.phase) return h + '<p class="small muted">Pick a phase to switch your calories, protein and training to PRO.</p></section>';
     if (isExample()) return h + '<p class="small muted">Set up your plan first so PRO can use your numbers.</p></section>';
     var T = targets();
-    var lim = OM.proEffortLimit(p, T.caution);
+    var lim = OM.proEffortLimit(p, T.caution, plan);
     if (lim) h += '<div class="flag warn prolimit" id="prolimit-plan"><strong>' + esc(lim.title) + '.</strong> ' + esc(lim.text) + '</div>';
+    if (lim && lim.canOverride) {
+      h += '<div class="fullsets" id="fullsets">' + (lim.fullSets
+        ? '<p class="small"><strong>Full sets are on</strong> (your choice' + (/^\d{4}-\d{2}-\d{2}$/.test(String(plan.fullSets)) ? ', ' + esc(niceDate(plan.fullSets)) : '') + '). Reps and effort stay limited.</p><div><button class="btn ghost small" data-act="fullsets" data-on="0">Go back to ' + OM.LIMIT_SETS + ' sets</button></div>'
+        : '<p class="small muted"><strong>Want more sets?</strong> ' + esc(OM.fullSetsDisclaimer(lim.reason)) + '</p><div><button class="btn ghost small" data-act="fullsets" data-on="1">Use full sets at my own risk</button></div>') + '</div>';
+    }
     else if (!T.pro) h += '<div class="flag warn">Your health answers keep your plan at maintenance, so PRO phases are paused. Talk to your doctor first.</div>';
     h += '<div class="stats"><div class="stat"><span class="label">Calories</span><span class="v num">' + T.kcal.toLocaleString() + '</span><span class="small muted">Maintenance ' + T.tdee.toLocaleString() + '</span></div><div class="stat"><span class="label">Protein</span><span class="v num">' + T.protein + ' g</span><span class="small muted">' + T.ppk + ' g per kg</span></div><div class="stat"><span class="label">Planned change</span><span class="v num">' + (T.plannedWeeklyKg > 0 ? '+' : '') + wt(T.plannedWeeklyKg, 2) + '/wk</span><span class="small muted">' + (T.floorApplied ? 'Held at the safe minimum' : T.goalType === 'lose' && T.plannedWeeklyKg > -T.proRate * p.weightKg + 0.01 ? 'Capped at 25% below maintenance' : 'On target') + '</span></div><div class="stat"><span class="label">Carbs · Fat</span><span class="v num">' + T.carbs + ' · ' + T.fat + ' g</span></div></div>';
     var mon = OM.addDays(TODAY, -((OM.weekday(TODAY) + 6) % 7));
@@ -677,11 +687,13 @@
     return h + '</section>';
   }
   function startProInvoice() {
-    var nm = (document.getElementById('pro-name') || {}).value, yrs = document.getElementById('pro-years');
+    var nm = (document.getElementById('pro-name') || {}).value, yrs = document.getElementById('pro-years'), adult = document.getElementById('pro-adult');
     var st = proStatusNow();
     if (!st.active || st.via === 'paid' && st.renewSoon) {
       if (!st.active) {
         if (!nm || !nm.trim()) { toast('Enter your name for the invoice'); return; }
+        if (S.profile && S.profile.age < 18) { toast('PRO is for adults 18 and over'); return; }
+        if (adult && !adult.checked) { toast('PRO is for adults 18 and over. Tick the box to confirm.'); return; }
         if (yrs && !yrs.checked) { toast('PRO is for 3+ years of training. Tick the box to confirm.'); return; }
       }
     }
@@ -1063,8 +1075,9 @@
         acceptLink(qi >= 0 ? raw.slice(qi) : raw).then(function (r) { proLinkError = r.ok ? '' : r.msg; proNotice = r.ok ? r : null; if (r.ok) proView = r.f.inv; render(); if (r.ok) toast('PRO unlocked'); });
         break;
       case 'copyprolink': try { navigator.clipboard.writeText(location.href.split('#')[0]).then(function () { toast('Link copied'); }, function () { toast('Copy the link from the address bar'); }); } catch (e) { toast('Copy the link from the address bar'); } break;
-      case 'prophase': PD.plan = { phase: t.dataset.ph, rate: OM.PRO_PHASES[t.dataset.ph].def }; proSave(); render(); toast('PRO ' + OM.PRO_PHASES[t.dataset.ph].label + ' is on'); break;
+      case 'prophase': PD.plan = Object.assign({ phase: t.dataset.ph, rate: OM.PRO_PHASES[t.dataset.ph].def }, PD.plan && PD.plan.fullSets ? { fullSets: PD.plan.fullSets } : {}); proSave(); render(); toast('PRO ' + OM.PRO_PHASES[t.dataset.ph].label + ' is on'); break;
       case 'prorate': PD.plan.rate = Number(t.dataset.r); proSave(); render(); break;
+      case 'fullsets': if (PD.plan) { if (t.dataset.on === '1') PD.plan.fullSets = TODAY; else delete PD.plan.fullSets; proSave(); render(); toast(t.dataset.on === '1' ? 'Full sets on, at your own risk' : 'Back to ' + OM.LIMIT_SETS + ' sets on main lifts'); } break;
       case 'emptybag': S.cart = {}; orderCopied = false; save(); render(); break;
       case 'gostore': storeCat = 'all'; go('store'); var el = document.getElementById('var-' + t.dataset.id); if (el) { el.scrollIntoView({ block: 'center' }); el.focus(); } break;
       case 'closeorder': closeOrder(); go('store'); break;

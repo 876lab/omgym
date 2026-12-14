@@ -526,6 +526,42 @@ ok(OM.trend(ws.slice(0, 3), '2026-10-21') === null, 'not enough data -> no trend
       const f2 = OM.buildWorkout(d, { ...adv, age: 16 }, '2026-10-19', false, null);
       if (!f2.rest) ok(!f2.limit, 'free under-18 plan: no PRO limit object');
     }
+    // 3-set cap and the full-sets choice (owner decision 2026-12-14)
+    {
+      const hp = { ...adv, parq: [true] }, preg = { ...adv, sex: 'female', pregnant: true }, kid = { ...adv, age: 16 };
+      ok(OM.LIMIT_SETS === 3, 'limit cap is 3 sets');
+      ok(OM.proEffortLimit(hp, true, { phase: 'cut' }).maxSets === 3 && /capped at 3 sets/.test(OM.proEffortLimit(hp, true, { phase: 'cut' }).text), 'health-screen PRO capped at 3 sets');
+      ok(OM.proEffortLimit(hp, true, { phase: 'cut' }).canOverride && OM.proEffortLimit(preg, true, { phase: 'cut' }).canOverride, 'adults may choose full sets');
+      const kl = OM.proEffortLimit(kid, false, { phase: 'cut', fullSets: '2026-12-14' });
+      ok(!kl.canOverride && kl.maxSets === 3 && !kl.fullSets, 'under 18: no full-sets choice, even if saved');
+      const fl = OM.proEffortLimit(hp, true, { phase: 'cut', fullSets: '2026-12-14' });
+      ok(fl.fullSets && fl.maxSets === null && /own risk/.test(fl.text) && /8–12 reps/.test(fl.text), 'full sets: cap lifted, effort limit kept');
+      ok(/not medical advice/.test(OM.fullSetsDisclaimer('health')) && /own risk/.test(OM.fullSetsDisclaimer('health')) && /chest pain/.test(OM.fullSetsDisclaimer('health')) && !/bleeding/.test(OM.fullSetsDisclaimer('health')), 'disclaimer: not advice, own risk, stop signs');
+      ok(/midwife/.test(OM.fullSetsDisclaimer('pregnant')) && /bleeding/.test(OM.fullSetsDisclaimer('pregnant')) && /contractions/.test(OM.fullSetsDisclaimer('pregnant')), 'pregnancy disclaimer adds ACOG warning signs');
+      let seen = 0, over3 = 0;
+      for (const [prof, caution] of [[hp, true], [preg, true], [kid, false]]) for (const ph of ['cut', 'bulk', 'maintain']) for (const eq of ['gym', 'dumbbells', 'bodyweight']) for (const style of ['weights', 'mix', 'cardio']) for (let i = 0; i < 42; i++) {
+        const d = OM.addDays('2026-10-19', i), pp = { ...prof, equipment: eq, style };
+        const w = OM.buildWorkout(d, pp, '2026-10-19', caution, { phase: ph });
+        if (w.rest) continue; seen++;
+        const main = w.blocks.flatMap(b => b.items || []).filter(x => x.ex.kind === 'c');
+        ok(main.every(x => x.sets <= 3), 'limited PRO: main lifts at most 3 sets');
+        ok(w.minutes >= 38 && w.minutes <= 47, 'capped PRO session length ' + w.minutes);
+        const wf = OM.buildWorkout(d, pp, '2026-10-19', caution, { phase: ph, fullSets: '2026-12-14' });
+        const mf = wf.blocks.flatMap(b => b.items || []).filter(x => x.ex.kind === 'c');
+        ok(mf.every(x => x.sets <= 5) && wf.limit && !/0–1/.test(wf.phase.rir) && mf.filter(x => !x.fill).every(x => x.reps === '8–12'), 'full sets keep the effort limit');
+        if (prof === kid) ok(mf.every(x => x.sets <= 3), 'under 18 stays at 3 sets with a saved full-sets choice');
+        else if (mf.some(x => x.sets > 3)) over3++;
+      }
+      ok(seen > 500 && over3 > 100, 'capped PRO days checked: ' + seen + ', full-set days with 4+ sets: ' + over3);
+      // healthy PRO ignores fullSets and keeps its usual sets
+      let four = 0;
+      for (let i = 0; i < 42; i++) {
+        const d = OM.addDays('2026-10-19', i), hw = OM.buildWorkout(d, adv, '2026-10-19', false, { phase: 'cut' }), hw2 = OM.buildWorkout(d, adv, '2026-10-19', false, { phase: 'cut', fullSets: '2026-12-14' });
+        ok(JSON.stringify(hw.blocks) === JSON.stringify(hw2.blocks), 'healthy PRO unchanged by a saved full-sets choice');
+        if (!hw.rest && hw.blocks.flatMap(b => b.items || []).some(x => x.ex.kind === 'c' && x.sets >= 4)) four++;
+      }
+      ok(four >= 6, 'healthy PRO still gets 4+ set main lifts: ' + four);
+    }
     // calories, floors and guardrails unchanged by the limit
     const hc = OM.calcTargets({ ...adv, parq: [true] }, 0, { phase: 'cut', rate: 0.0075 });
     ok(hc.pro === 'cut' && hc.caution && hc.kcal >= 1500 && hc.tdee - hc.kcal <= hc.tdee * 0.25 + 10, 'health-screen PRO cut keeps PRO calories inside the floor and cap');

@@ -314,18 +314,30 @@ var OM = (function () {
   // moderate load (60–70% 1RM) for most adults; PAR-Q+ 2025: a "yes" means checking with a doctor before training harder;
   // ACOG Committee Opinion 804 (2020): exercise in pregnancy after a clinical check, with some changes to routines;
   // youth: Lloyd 2014 international consensus (qualified coaching, technique before load). Calories are not touched here.
-  function proEffortLimit(p, caution) {
+  // Set cap (owner decision 2026-12-14): main lifts at most 3 sets when limited (NSCA youth position statement, Faigenbaum 2009:
+  // 1–3 sets, intermediate 2–3 sets of 8–12 reps; Garber 2011: 2–4 sets for adults). Adults (not under 18) may switch full
+  // sets back on at their own risk (pro.fullSets, the date they accepted); the effort limit itself always stays.
+  var LIMIT_SETS = 3;
+  function proEffortLimit(p, caution, pro) {
     if (!p) return null;
     var parq = (p.parq || []).some(Boolean);
     var reason = parq ? 'health' : p.pregnant ? 'pregnant' : (p.age < 18 ? 'under18' : (caution ? 'health' : null));
     if (!reason) return null;
-    var common = 'every set stops with at least 1–2 reps left (never close to failure) and the main lifts use 8–12 reps instead of heavy 5–8 rep sets';
+    var canOverride = !(p.age < 18);
+    var full = canOverride && !!(pro && pro.fullSets);
+    var common = 'every set stops with at least 1–2 reps left (never close to failure), the main lifts use 8–12 reps instead of heavy 5–8 rep sets'
+      + (full ? ' (you chose full sets at your own risk, so main lifts go back to 4–5 sets)' : ' and main lifts are capped at ' + LIMIT_SETS + ' sets');
     var text = reason === 'health'
       ? 'You answered yes on the health screen, so PRO\'s hardest training is switched off until your doctor clears you: ' + common + ', and cardio stays steady with no hard intervals. Your PRO calories and protein still apply. Once your doctor says you are clear, change your answer under Plan → Edit my details → Health check.'
       : reason === 'pregnant'
         ? 'Pregnant or breastfeeding, so PRO training runs at normal effort: ' + common + ', and cardio stays steady with no hard intervals. Calories stay at maintenance. Check your training with your doctor or midwife.'
         : 'Under 18, so PRO training runs at normal effort: ' + common + '. Calories stay at maintenance. Learn each lift with a coach or PE teacher before adding weight.';
-    return { reason: reason, title: 'PRO effort is limited', text: text };
+    return { reason: reason, title: 'PRO effort is limited', text: text, maxSets: full ? null : LIMIT_SETS, canOverride: canOverride, fullSets: full };
+  }
+  // Shown before an adult switches full sets back on (owner decision 2026-12-14). ACOG 804 warning signs for pregnancy.
+  function fullSetsDisclaimer(reason) {
+    return 'OMGym is not medical advice. Your answers mean a doctor' + (reason === 'pregnant' ? ' or midwife' : '') + ' should clear you before harder training, so the plan caps main lifts at ' + LIMIT_SETS + ' sets. Turning on full sets adds sets back (4–5 per main lift); reps and effort stay limited. You choose this at your own risk. Stop and get medical help if you feel chest pain, dizziness or faintness, or unusual shortness of breath'
+      + (reason === 'pregnant' ? ', or have bleeding, fluid leaking, regular painful contractions, or calf pain or swelling.' : '.');
   }
   function repsFor(e, exp, pro, limited) {
     if (e.kind === 't') return e.id === 'deadbug' || e.id === 'birddog' ? '8 / side' : '30–40 s';
@@ -450,7 +462,8 @@ var OM = (function () {
     }
     var exp = pro ? 'advanced' : (p.experience || 'beginner');
     var tpl = SESS[s.key];
-    var limit = pro ? proEffortLimit(p, caution) : null;
+    var limit = pro ? proEffortLimit(p, caution, pro) : null;
+    var cMax = limit && limit.maxSets ? limit.maxSets : 5;
     var phase = pro && !limit ? proPhaseFor(s.week) : phaseFor(s.week);
     var budgetMain, finisherMin = 0;
     var style = p.style || 'mix';
@@ -469,7 +482,7 @@ var OM = (function () {
       var e = list[(s.cycle + sl[1] + s.altShift) % list.length];
       used[e.id] = 1;
       var sets = e.kind === 'c' ? baseC + phase.addSet : (e.kind === 'a' ? 3 : 2) + (phase.deload ? -1 : 0);
-      sets = Math.max(phase.deload ? 1 : 2, Math.min(5, sets));
+      sets = Math.max(phase.deload ? 1 : 2, Math.min(e.kind === 'c' ? cMax : 5, sets));
       items.push({ ex: e, sets: sets, reps: repsFor(e, exp, pro, !!limit), rest: restFor(e, exp), rir: phase.rir });
     });
     // circuit format for cardio style: shorter rests
@@ -485,7 +498,7 @@ var OM = (function () {
     }
     var arms = armWork();
     guard = 0;
-    var cap = exp === 'beginner' ? 4 : 5;
+    var cap = Math.min(exp === 'beginner' ? 4 : 5, cMax);
     while (total() < budgetMain - 150 && guard++ < 20 && !phase.deload) {
       var c2 = items.filter(function (it) { return it.ex.kind === 'c' && it.sets < cap; });
       if (!c2.length) break;
@@ -862,6 +875,7 @@ var OM = (function () {
   ];
   // What's new, newest first. The nightly improvement run adds an entry here.
   var CHANGES = [
+    { d: '2026-12-14', t: 'PRO is 18+, and safer set counts', b: ['PRO is now for adults: the invoice form asks you to confirm you are 18 or over, and a plan that says you are under 18 can\'t start PRO.', 'When PRO effort is limited (a health-screen yes, pregnancy or under 18), main lifts are capped at 3 sets, as the youth and adult training guidelines suggest.', 'Adults can switch full sets back on from the PRO plan, after reading a short disclaimer, at their own risk. Reps and effort stay limited either way, and you can go back to 3 sets any time.', 'Fixed: the invoice header no longer runs off the side of a phone screen while you wait for payment to be confirmed.'] },
     { d: '2026-12-11', t: 'Clear note when PRO effort is limited', b: ['If you answered yes on the health screen, are pregnant or are under 18, PRO now says so plainly on Today and on the PRO plan, instead of quietly easing off.', 'In those cases PRO training stops every set with 1–2 reps or more left and uses 8–12 reps on the main lifts, never heavy 5–8 rep sets close to failure.', 'Once your doctor clears you, change your health answer under Plan → Edit my details and the full PRO training comes back.', 'Market prices (Coronation Market, 4 Dec): onions J$200/lb, carrots J$300, sweet potato J$350, pumpkin J$250; Irish potato up to J$400 and tomatoes J$250/lb. PRO invoices now use J$159.44 per US$ (Bank of Jamaica, 8 Dec).'] },
     { d: '2026-12-04', t: 'PRO recovery days', b: ['PRO rest days now have their own plan on Today: a 20–30 minute easy walk, a short warm-up and a 17-minute stretch routine for hips, hamstrings, glutes, calves, chest, lats and upper back.', 'Hold each stretch 30 seconds, twice a side: about a minute for each muscle, as the American College of Sports Medicine advises. Stretch to mild tightness, never pain.', 'Sore knees, back or shoulders get gentler stretches instead. Rest days now keep your PRO marker (for example PRO Cut) at the top too.', 'Market prices (Coronation Market, 27 Nov): tomatoes down to J$200/lb, lettuce J$500/lb, carrots J$350/lb, Irish potato J$250/lb and onions J$250/lb. PRO invoices now use J$159.12 per US$ (Bank of Jamaica, 3 Dec).'] },
     { d: '2026-11-27', t: 'Next weight for every lift', b: ['Log the weight you lift and Today now tells you what to use next time, right under the exercise: a little more (usually 2.5 kg on upper-body lifts, about 5% on legs) when every set reached the top of the reps.', 'Didn\'t finish all your sets last time? It says to stay at the same weight. Light dumbbells where the next one up is a big jump? Add a rep or two first.', 'Deload weeks suggest about 80% of your last weight (75% on PRO), and the week after takes you back to your usual weight.', 'Market prices (Santa Cruz Market, 20 Nov): lettuce down to J$700/lb, sweet potato J$400/lb and pumpkin J$300/lb; tomatoes up to J$400/lb and onions J$300/lb. PRO invoices now use J$158.98 per US$ (Bank of Jamaica, 26 Nov).'] },
@@ -1603,7 +1617,7 @@ var OM = (function () {
     candidates: candidates, EX: EX, ING: ING, PRICES: PRICES, MEALS: MEALS, SLOTS: SLOTS, TOPUP: TOPUP,
     BUDGETS: BUDGETS, LIKEABLE: LIKEABLE, budgetTier: budgetTier, cuisineOf: cuisineOf, ingName: ingName, weekCostByTier: weekCostByTier, mealCtx: mealCtx,
     priceTable: priceTable, planDay: planDay, shoppingList: shoppingList, excludedTags: excludedTags,
-    trend: trend, suggestAdjust: suggestAdjust, nextLoad: nextLoad, proEffortLimit: proEffortLimit, parseLoad: parseLoad, topReps: topReps, GOAL_PICKS: GOAL_PICKS, goalFromWeight: goalFromWeight, goalPickOf: goalPickOf, goalCheck: goalCheck, DISH_PICS: DISH_PICS, DISH_PIC: DISH_PIC, BASE_PIC: BASE_PIC, dishPic: dishPic, CHANGES: CHANGES, changeKey: changeKey, unseenChanges: unseenChanges, BUILD: BUILD, buildChoices: buildChoices, cleanDef: cleanDef, builtMeal: builtMeal, exportCode: exportCode, parseDataCode: parseDataCode, dataSummary: dataSummary, PRO_PHASES: PRO_PHASES, weeklyVolume: weeklyVolume, PRO: PRO, PRO_METHODS: PRO_METHODS, addMonths: addMonths, newProId: newProId, proJmd: proJmd, invoiceNo: invoiceNo, proProofText: proProofText, parseProof: parseProof, proCanon: proCanon, proLink: proLink, parseProLink: parseProLink, proVerify: proVerify, proSign: proSign, proStatus: proStatus, graceAllowed: graceAllowed, nextPeriod: nextPeriod, compactDate: compact, proPayMethods: proPayMethods, expandDate: expand, niceDay: niceDay, PRO_FIELDS: PRO_FIELDS,
+    trend: trend, suggestAdjust: suggestAdjust, nextLoad: nextLoad, proEffortLimit: proEffortLimit, fullSetsDisclaimer: fullSetsDisclaimer, LIMIT_SETS: LIMIT_SETS, parseLoad: parseLoad, topReps: topReps, GOAL_PICKS: GOAL_PICKS, goalFromWeight: goalFromWeight, goalPickOf: goalPickOf, goalCheck: goalCheck, DISH_PICS: DISH_PICS, DISH_PIC: DISH_PIC, BASE_PIC: BASE_PIC, dishPic: dishPic, CHANGES: CHANGES, changeKey: changeKey, unseenChanges: unseenChanges, BUILD: BUILD, buildChoices: buildChoices, cleanDef: cleanDef, builtMeal: builtMeal, exportCode: exportCode, parseDataCode: parseDataCode, dataSummary: dataSummary, PRO_PHASES: PRO_PHASES, weeklyVolume: weeklyVolume, PRO: PRO, PRO_METHODS: PRO_METHODS, addMonths: addMonths, newProId: newProId, proJmd: proJmd, invoiceNo: invoiceNo, proProofText: proProofText, parseProof: parseProof, proCanon: proCanon, proLink: proLink, parseProLink: parseProLink, proVerify: proVerify, proSign: proSign, proStatus: proStatus, graceAllowed: graceAllowed, nextPeriod: nextPeriod, compactDate: compact, proPayMethods: proPayMethods, expandDate: expand, niceDay: niceDay, PRO_FIELDS: PRO_FIELDS,
     STORE: STORE, PRODUCTS: PRODUCTS, productById: productById, variantOf: variantOf, cartKey: cartKey, parseKey: parseKey, normalizeCart: normalizeCart, amazonLink: amazonLink, itemTitle: itemTitle, orderId: orderId, orderUrl: orderUrl, parseOrder: parseOrder, orderSummary: orderSummary, waSafe: waSafe, PRODUCT_PRICES_NOTE: PRODUCT_PRICES_NOTE, PRICE_CONF: PRICE_CONF, priceCheck: priceCheck, landed: landed, productView: productView, orderText: orderText, slotOptions: slotOptions, LOSS_RATE: LOSS_RATE
   };
 })();
