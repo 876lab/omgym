@@ -92,7 +92,7 @@ main { padding-block: 6px 120px; display: grid; gap: 18px; }
 .card.hero { box-shadow: inset 0 0 0 2px var(--iron); }
 .cardhead { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
 .pill { display: inline-block; font-size: 0.7rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; border-radius: 999px; padding: 3px 8px; background: var(--sunk); color: var(--muted); white-space: nowrap; }
-.armnote { margin: 12px 0 4px; }
+.armnote, .ssnote { margin: 12px 0 4px; }
 .prolimit { margin: 0 0 10px; overflow-wrap: break-word; }
 .fullsets { display: grid; gap: 6px; margin: 0 0 12px; padding: 10px 12px; border-radius: 10px; background: var(--sunk); }
 .fullsets p { margin: 0; }
@@ -822,7 +822,7 @@ var OM = (function () {
     };
   }
 
-  function buildWorkout(dateStr, p, startDate, caution, pro, noArms) { // noArms: tests only
+  function buildWorkout(dateStr, p, startDate, caution, pro, noArms, plainOnly) { // noArms: tests only; plainOnly: internal (focus check)
     pro = proPlanOk(pro) ? pro : null;
     var s = sessionFor(dateStr, p, startDate);
     if (!s) {
@@ -873,6 +873,48 @@ var OM = (function () {
         if (!phase.deload) focusIt.sets = Math.min(cMax, focusIt.sets + 1);
       }
     }
+    // PRO supersets (added 2026-12-18, PRO training upgrades): main lifts for different muscles are paired, push with pull
+    // first, then upper with lower. One set of each back to back, then the usual rest. Zhang 2025 (Sports Med 55:953-975,
+    // meta-analysis): similar strength and hypertrophy to traditional sets in less time; agonist-antagonist pairs keep
+    // volume best; effort feels harder, so supersets stay off when PRO effort is limited (health screen, pregnancy, under 18).
+    // Iversen 2021 (Sports Med 51:2079-2095): supersets of different muscles take about half the time. The focus lift stays
+    // on its own with full rest. Paired lifts always keep the same number of sets.
+    var superOn = !!(pro && !limit && !tpl.cond && style !== 'cardio');
+    var pairN = 0;
+    if (superOn) {
+      var grp = function (e) { return e.patterns.some(function (pt) { return /^push_/.test(pt); }) ? 'push' : e.patterns.some(function (pt) { return /^pull_/.test(pt); }) ? 'pull' : 'lower'; };
+      var free = items.filter(function (it) { return it.ex.kind === 'c'; }); // the focus lift is first, so it leads its pair
+      var pp = function (x, y) { return (x === 'push' && y === 'pull') || (x === 'pull' && y === 'push'); };
+      var ul = function (x, y) { return (x === 'lower') !== (y === 'lower'); };
+      // lower days: a knee-dominant lift (squat, lunge) with a hip-dominant one (hinge, glute), never two lifts that both
+      // load the lower back (the exercises marked to avoid with a sore back)
+      var side = function (e) { return e.patterns.some(function (pt) { return pt === 'squat' || pt === 'lunge'; }) ? 'knee' : 'hip'; };
+      // plan pairs without changing anything; push-with-pull first, but if pairing upper with lower makes more pairs
+      // (full-body days), use that
+      var plan = function (rules) {
+        var taken = [], out = [];
+        rules.forEach(function (ok) {
+          free.forEach(function (a) {
+            if (taken.indexOf(a) >= 0) return;
+            var b = free.filter(function (x) { return x !== a && taken.indexOf(x) < 0 && ok(grp(a.ex), grp(x.ex), a.ex, x.ex); })[0];
+            if (b) { taken.push(a, b); out.push([a, b]); }
+          });
+        });
+        return out;
+      };
+      var kh = function (x, y, ea, eb) { return x === 'lower' && y === 'lower' && side(ea) !== side(eb) && !(ea.avoid.indexOf('b') >= 0 && eb.avoid.indexOf('b') >= 0); };
+      var pa = plan([pp, ul, kh]), pb = plan([ul, kh]);
+      (pb.length > pa.length ? pb : pa).forEach(function (pr) {
+        var a = pr[0], b = pr[1];
+        a.pair = b.pair = ++pairN;
+        items.splice(items.indexOf(b), 1); items.splice(items.indexOf(a) + 1, 0, b);
+        var n = Math.min(a.sets, b.sets); a.sets = b.sets = n;
+        a.rest = 0; a.superset = b.superset = true;
+        b.rest = Math.max(60, 120 - 45); // each muscle still rests about 2 minutes between its own sets (Iversen 2021: 2+ min for trained lifters)
+      });
+    }
+    function partner(it) { return it.pair ? items.filter(function (x) { return x !== it && x.pair === it.pair; })[0] : null; }
+    function bump(it, d) { it.sets += d; var q = partner(it); if (q) q.sets = it.sets; }
     // circuit format for cardio style: shorter rests
     if (style === 'cardio' && !tpl.cond) items.forEach(function (it) { it.rest = Math.min(it.rest, 30); it.circuit = true; });
 
@@ -880,33 +922,38 @@ var OM = (function () {
     var guard = 0;
     while (total() > budgetMain && guard++ < 40) {
       var cand = items.filter(function (it) { return it.ex.kind !== 'c' && it.sets > 2; });
-      if (!cand.length) cand = items.filter(function (it) { return it.sets > 2 && it !== focusIt; });
+      if (!cand.length) cand = items.filter(function (it) { return it.sets > 2 && it !== focusIt && !(focusIt && it.pair && it.pair === focusIt.pair); });
       if (!cand.length) cand = items.filter(function (it) { return it.sets > 2; });
       if (!cand.length) { if (items.length > 3) { items.pop(); continue; } break; }
-      cand.sort(function (a, b) { return b.sets - a.sets; })[0].sets--;
+      bump(cand.sort(function (a, b) { return b.sets - a.sets; })[0], -1);
     }
     // focus lift keeps one set more than the other main lifts; on a tight mixed or cardio day it may take 2 minutes
     // from the finisher (the person chose to prioritise that muscle)
     if (focusIt && !phase.deload) {
-      var others = items.filter(function (it) { return it.ex.kind === 'c' && it !== focusIt; });
+      var others = items.filter(function (it) { return it.ex.kind === 'c' && it !== focusIt && !(it.pair && it.pair === focusIt.pair); });
       var want = Math.min(cMax, (others.length ? Math.max.apply(null, others.map(function (it) { return it.sets; })) : focusIt.sets - 1) + 1);
       if (focusIt.sets < want) {
-        var was = focusIt.sets; focusIt.sets = want;
+        var was = focusIt.sets; bump(focusIt, want - was);
         if (total() <= budgetMain) { /* fits */ }
         else if (finisherMin >= 9 && total() <= budgetMain + 120) { budgetMain += 120; finisherMin -= 2; }
-        else focusIt.sets = was;
+        else bump(focusIt, was - focusIt.sets);
       }
     }
     var arms = armWork();
     guard = 0;
     var cap = Math.min(exp === 'beginner' ? 4 : 5, cMax);
+    var noRoom = [];
     while (total() < budgetMain - 150 && guard++ < 20 && !phase.deload) {
-      var c2 = items.filter(function (it) { return it.ex.kind === 'c' && it.sets < cap; });
+      var c2 = items.filter(function (it) { return it.ex.kind === 'c' && it.sets < cap && noRoom.indexOf(it) < 0; });
       if (!c2.length) break;
       var pick = c2.sort(function (a, b) { return a.sets - b.sets; })[0];
       if (focusIt && c2.indexOf(focusIt) >= 0 && focusIt.sets <= pick.sets) pick = focusIt;
-      pick.sets++;
-      if (total() > budgetMain) { pick.sets--; break; }
+      bump(pick, 1);
+      if (total() > budgetMain) {
+        bump(pick, -1);
+        if (!superOn) break; // unchanged for plans without supersets
+        noRoom.push(pick); if (partner(pick)) noRoom.push(partner(pick)); // a pair needs two sets' time; a single lift may still fit
+      }
     }
     // spare time after the extra compound sets: arm work can go to 3 sets
     arms.forEach(function (it) { if (!phase.deload && it.sets < 3 && total() + (45 + it.rest) <= budgetMain) it.sets++; });
@@ -979,6 +1026,17 @@ var OM = (function () {
         }
       }
       if (!r && picks.length > 1) r = tryAdd(picks.slice(0, 1), false);
+      // arm focus (owner OK 2026-12-18): on full-body and lower days with no room for arm work, the focus arm exercise
+      // takes the core or carry slot's time, except on the week's first training day, so core is still trained weekly
+      if (!r && (focus === 'Biceps' || focus === 'Triceps') && !beginner && s.indexInWeek > 0) {
+        var slot = items.filter(function (it) { return it.ex.kind === 't' || it.ex.kind === 'm'; })[0];
+        if (slot) {
+          items.splice(items.indexOf(slot), 1); snapshot = items.slice();
+          r = tryAdd(picks.slice(0, 1), false);
+          if (r) r[0].swapped = slot.ex.kind === 'm' ? 'carry' : 'core';
+          else { items.push(slot); snapshot = items.slice(); }
+        }
+      }
       if (r) r.forEach(function (it) { used[it.ex.id] = 1; if (focus && FOCUS_PATTERNS[focus][0] === it.ex.patterns[0]) it.focus = true; });
       return r || [];
     }
@@ -997,11 +1055,33 @@ var OM = (function () {
     }
     blocks.push({ title: 'Cool-down', minutes: 5, lines: ['2–3 min easy walk with slow breathing', 'Stretch 30 s each: hip flexors, hamstrings, chest, upper back'] });
     var minutes = blocks.reduce(function (a, b) { return a + b.minutes; }, 0);
+    // a focus must never cost the focus muscle sets this session (pairs and the extra set can crowd out its other
+    // exercises); if it would, keep the plan without the focus and only move the focus lift to the front
+    if (focus && !plainOnly) {
+      var plain = buildWorkout(dateStr, p, startDate, caution, Object.assign({}, pro, { focus: null }), noArms, true);
+      var pItems = [], pBlock = null;
+      plain.blocks.forEach(function (b) { if (b.items && !pBlock) { pBlock = b; pItems = b.items; } });
+      if (focusSets(pItems, focus) > focusSets(items, focus)) {
+        var lead = null;
+        if (FOCUS_PATTERNS[focus][0] !== 'bi' && FOCUS_PATTERNS[focus][0] !== 'tri') FOCUS_PATTERNS[focus].some(function (pt) { lead = pItems.filter(function (it) { return it.ex.kind === 'c' && it.ex.patterns.indexOf(pt) >= 0; })[0] || null; return !!lead; });
+        if (lead) {
+          var mate = lead.pair ? pItems.filter(function (x) { return x !== lead && x.pair === lead.pair; })[0] : null;
+          var grpMove = [lead].concat(mate ? [mate] : []);
+          if (mate && pItems.indexOf(mate) < pItems.indexOf(lead)) { mate.rest = lead.rest; lead.rest = 0; } // focus lift leads its pair
+          var rest = pItems.filter(function (x) { return grpMove.indexOf(x) < 0; });
+          pBlock.items = grpMove.concat(rest);
+          lead.focus = true;
+          plain.focus = focus;
+        }
+        return plain;
+      }
+    }
     var focusHere = items.some(function (it) { return it.focus; });
     return { rest: false, key: s.key, title: tpl.name, week: s.week + 1, phase: phase, minutes: minutes, blocks: blocks, caution: !!caution, pro: !!pro, limit: limit, focus: focusHere ? focus : null };
   }
   // Hard sets per muscle group over one week (ACSM 2026: about 10+ sets per muscle a week for growth).
   var MUSCLES = { squat: ['Quads'], lunge: ['Quads', 'Glutes'], hinge: ['Hamstrings', 'Glutes'], glute: ['Glutes'], push_h: ['Chest', 'Triceps'], push_v: ['Shoulders', 'Triceps'], delt: ['Shoulders'], pull_h: ['Back', 'Biceps'], pull_v: ['Back', 'Biceps'], bi: ['Biceps'], tri: ['Triceps'] };
+  function focusSets(items, m) { return items.reduce(function (a, it) { return a + (it.ex.patterns.some(function (pt) { return (MUSCLES[pt] || []).indexOf(m) >= 0; }) ? it.sets : 0); }, 0); }
   var MUSCLE_ORDER = ['Chest', 'Back', 'Shoulders', 'Quads', 'Hamstrings', 'Glutes', 'Biceps', 'Triceps'];
   function weeklyVolume(mondayStr, p, startDate, caution, pro) {
     var out = {}; MUSCLE_ORDER.forEach(function (m) { out[m] = 0; });
@@ -1284,6 +1364,7 @@ var OM = (function () {
   ];
   // What's new, newest first. The nightly improvement run adds an entry here.
   var CHANGES = [
+    { d: '2026-12-18', t: 'PRO supersets: more sets in 45 minutes', b: ['PRO now pairs main lifts for different muscles as supersets: a set of one (say, bench press), straight into a set of the other (say, rows), then rest. Each muscle still gets about 2 minutes between its own sets.', 'That fits more sets into the same 45 minutes. On a 3-day mixed plan, back, legs and hamstrings go from about 6 to 9 hard sets a week, and chest from 4 to 6.', 'Biceps or triceps as your muscle to bring up now works on full-body plans too: the arm exercise takes the core or carry slot, except in your first session of the week.', 'Supersets feel harder, so they stay off when PRO effort is limited (a health-screen yes, pregnancy or under 18).'] },
     { d: '2026-12-18', t: 'PRO: pick a muscle to bring up', b: ['PRO plans can now focus on one muscle that lags behind (chest, back, shoulders, quads, hamstrings, glutes, biceps or triceps). Pick it on the PRO plan under "Muscle to bring up".', 'On days that train it, its main lift moves to the start of the session, when you are freshest, and gets one more set than your other main lifts. Spare time goes to it first, and a Focus tag shows which exercise it is. Sessions stay 45 minutes.', 'Research shows the exercise you do first gains the most strength, and more weekly sets build more muscle, so this is where extra effort pays off. Give it 8–12 weeks, then switch.', 'Market prices (Coronation Market, 11 Dec): lettuce down to J$250/lb, tomatoes J$200, pumpkin J$200 and Irish potato J$350/lb; carrots up to J$350 and sweet potato J$400/lb. PRO invoices now use J$159.08 per US$ (Bank of Jamaica, 16 Dec).'] },
     { d: '2026-12-14', t: 'PRO is 18+, and safer set counts', b: ['PRO is now for adults: the invoice form asks you to confirm you are 18 or over, and a plan that says you are under 18 can\'t start PRO.', 'When PRO effort is limited (a health-screen yes, pregnancy or under 18), main lifts are capped at 3 sets, as the youth and adult training guidelines suggest.', 'Adults can switch full sets back on from the PRO plan, after reading a short disclaimer, at their own risk. Reps and effort stay limited either way, and you can go back to 3 sets any time.', 'Fixed: the invoice header no longer runs off the side of a phone screen while you wait for payment to be confirmed.'] },
     { d: '2026-12-11', t: 'Clear note when PRO effort is limited', b: ['If you answered yes on the health screen, are pregnant or are under 18, PRO now says so plainly on Today and on the PRO plan, instead of quietly easing off.', 'In those cases PRO training stops every set with 1–2 reps or more left and uses 8–12 reps on the main lifts, never heavy 5–8 rep sets close to failure.', 'Once your doctor clears you, change your health answer under Plan → Edit my details and the full PRO training comes back.', 'Market prices (Coronation Market, 4 Dec): onions J$200/lb, carrots J$300, sweet potato J$350, pumpkin J$250; Irish potato up to J$400 and tomatoes J$250/lb. PRO invoices now use J$159.44 per US$ (Bank of Jamaica, 8 Dec).'] },
@@ -2202,7 +2283,9 @@ if (typeof module !== 'undefined') module.exports = OM;
       if (b.lines) h += '<ul class="lines">' + b.lines.map(function (l) { return '<li>' + esc(l) + '</li>'; }).join('') + '</ul>';
       (b.items || []).forEach(function (it, bi2) {
         var id = it.ex.id, doneSets = (dd.sets && dd.sets[id]) || 0, lr = S.loads[id], lo = lr && typeof lr === 'object' ? (lr.d === D ? lr.prev : lr) : null, last = lo ? lo.v : '';
-        if (it.arm && !(b.items[bi2 - 1] || {}).arm) h += '<p class="small muted armnote">' + (it.superset ? '<strong>Arm superset:</strong> do one set of each arm exercise back to back, then rest. ' : '<strong>Arm work:</strong> ') + (it.optional ? 'Optional, if you have time and energy left after the main lifts.' : 'Done after the main lifts, which already work your arms.') + '</p>';
+        if (it.superset && !it.arm && !it.rest && b.items[bi2 + 1]) h += '<p class="small muted ssnote"><strong>Superset:</strong> do a set of ' + esc(it.ex.name) + ', go straight to ' + esc(b.items[bi2 + 1].ex.name) + ', then rest ' + b.items[bi2 + 1].rest + ' s. Repeat for all ' + it.sets + ' rounds.</p>';
+        if (it.arm && it.swapped) h += '<p class="small muted armnote"><strong>Arm focus:</strong> this arm exercise takes the ' + it.swapped + ' slot today. Your first session of the week keeps the ' + it.swapped + ' work.</p>';
+        else if (it.arm && !(b.items[bi2 - 1] || {}).arm) h += '<p class="small muted armnote">' + (it.superset ? '<strong>Arm superset:</strong> do one set of each arm exercise back to back, then rest. ' : '<strong>Arm work:</strong> ') + (it.optional ? 'Optional, if you have time and energy left after the main lifts.' : 'Done after the main lifts, which already work your arms.') + '</p>';
         h += '<div class="ex' + (it.arm ? ' arm' : '') + '"><div><div class="name">' + esc(it.ex.name) + (it.optional ? ' <span class="pill">Optional</span>' : '') + (it.focus ? ' <span class="pill focus">Focus</span>' : '') + '</div><div class="rx">' + it.sets + ' × ' + esc(it.reps) + ' · ' + (it.superset && !it.rest ? 'then straight to the next' : 'rest ' + it.rest + ' s') + (it.ex.kind === 'c' || it.ex.kind === 'a' ? ' · ' + esc(it.rir) + ' reps in reserve' : '') + '</div></div><div></div>';
         var nx = (it.ex.kind === 'c' || it.ex.kind === 'a') && lo ? nextHint(it, lo, lr, w, p) : null;
         if (nx) h += '<div class="nextload small" data-kind="' + nx.kind + '"><strong>Next weight:</strong> ' + esc(nx.text) + '</div>';
@@ -2720,13 +2803,14 @@ if (typeof module !== 'undefined') module.exports = OM;
     var mon = OM.addDays(TODAY, -((OM.weekday(TODAY) + 6) % 7));
     var vol = OM.weeklyVolume(mon, p, startDate(), T.caution, plan);
     h += '<h3 style="margin-top:6px">Hard sets this week</h3><p class="small muted">About 10 or more sets per muscle a week builds muscle; on a cut, keeping volume up protects it.</p><div class="vol">' + vol.map(function (v) { var pc = Math.min(100, v.sets / 20 * 100); return '<div class="volrow"><span class="small">' + v.muscle + '</span><div class="bar' + (v.sets < 10 ? ' over' : '') + '"><i style="width:' + pc + '%"></i></div><span class="small num">' + v.sets + '</span></div>'; }).join('') + '</div>';
-    if (vol.some(function (v) { return v.sets < 10; })) h += '<p class="small muted">Under 10 sets (orange): add a training day or extra sets for those muscles when you have time.</p>';
+    if (vol.some(function (v) { return v.sets < 10; })) h += '<p class="small muted">Under 10 sets (orange): ' + (lim ? 'add a training day when you have time.' : 'pick one of them below as the muscle to bring up, add a training day' + (p.style !== 'weights' ? ', or choose Weights as your style (more lifting time, no finisher)' : '') + '.') + '</p>';
+    if (!lim && p.style !== 'cardio') h += '<p class="small muted">PRO pairs main lifts for different muscles as supersets, so more sets fit in your 45 minutes.</p>';
     var fo = OM.proFocus(plan);
     h += '<h3 style="margin-top:6px">Muscle to bring up</h3><p class="small muted">Pick one muscle that lags behind. Its main lift moves to the start of the session, when you are freshest, and gets one more set than the other main lifts when it fits. Spare time goes to it first. Other muscles may lose a set to make room, and sessions stay 45 minutes.</p>';
     h += '<div class="seg focuspick" role="group" aria-label="Muscle to bring up"><button class="chip" data-act="profocus" data-m="" aria-pressed="' + !fo + '">None</button>' + Object.keys(OM.FOCUS_PATTERNS).map(function (m) { return '<button class="chip" data-act="profocus" data-m="' + m + '" aria-pressed="' + (fo === m) + '">' + m + '</button>'; }).join('') + '</div>';
     if (fo) {
       var fv = vol.filter(function (v) { return v.muscle === fo; })[0];
-      h += '<p class="small" id="focusnote"><strong>' + esc(fo) + ' focus:</strong> ' + (fv && fv.sets ? fv.sets + ' hard sets this week.' : 'your current days don\'t train ' + esc(fo.toLowerCase()) + ' directly, so nothing changes yet. Add a training day or change your style to give it room.') + (fo === 'Biceps' || fo === 'Triceps' ? ' Arm work still comes after the main lifts; on days with room for only one arm exercise, it will be this one.' : '') + (lim && lim.maxSets ? ' The ' + OM.LIMIT_SETS + '-set cap still applies.' : '') + ' Give it 8–12 weeks, then switch to another muscle or None.</p>';
+      h += '<p class="small" id="focusnote"><strong>' + esc(fo) + ' focus:</strong> ' + (fv && fv.sets ? fv.sets + ' hard sets this week.' : 'your current days don\'t train ' + esc(fo.toLowerCase()) + ' directly, so nothing changes yet. Add a training day or change your style to give it room.') + (fo === 'Biceps' || fo === 'Triceps' ? ' Arm work still comes after the main lifts; on days with room for only one arm exercise, it will be this one, and on full-body days it takes the core or carry slot (except your first session of the week).' : '') + (lim && lim.maxSets ? ' The ' + OM.LIMIT_SETS + '-set cap still applies.' : '') + ' Give it 8–12 weeks, then switch to another muscle or None.</p>';
     }
     return h + '</section>';
   }

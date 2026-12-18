@@ -165,6 +165,20 @@ let pass = 0, fail = 0; const ok = (c, m) => { if (c) pass++; else { fail++; con
     ok(!('focus' in (await page.evaluate(() => JSON.parse(localStorage.getItem('omgym-pro')))).plan), 'None removes the focus muscle');
     await page.click('nav [data-tab=today]'); await page.waitForTimeout(150);
     ok(await page.locator('#focusline').count() === 0, 'no focus line without a focus muscle');
+    // PRO supersets (2026-12-18): main lifts for different muscles are paired, with a plain note
+    const title = await page.innerText('.dayhead h1');
+    const ss = await page.locator('.ssnote').count();
+    ok(ss > 0 || /push|pull|recovery|conditioning/i.test(title), 'Today shows a superset note on a PRO lifting day (' + title + ')');
+    if (ss) {
+      const t = await page.locator('.ssnote').first().innerText();
+      ok(/Superset:/.test(t) && /go straight to/.test(t) && /rest \d+ s/.test(t) && /rounds/.test(t), 'superset note says what to do');
+      ok(/then straight to the next/.test(await page.locator('.hero .rx').allInnerTexts().then(a => a.join(' '))), 'first lift of a pair: straight to the next');
+      ok(!(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1)), 'superset note fits a phone');
+      await page.screenshot({ path: OUT + '/shot-pro-superset.png', fullPage: true });
+    }
+    await page.click('#probtn'); await page.waitForTimeout(150);
+    ok(/supersets/.test(await page.locator('#view').innerText()), 'PRO plan explains supersets');
+    await page.click('nav [data-tab=today]'); await page.waitForTimeout(150);
   }
   await page.click('nav [data-tab=food]'); let topSeen = false;
   for (let i = 0; i < 4 && !topSeen; i++) { topSeen = /PRO top-up/.test(await page.locator('#view').innerText()); if (!topSeen) await page.click('[data-act=fd][data-n="1"]'); }
