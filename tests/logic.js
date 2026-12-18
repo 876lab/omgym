@@ -843,6 +843,71 @@ const proSig = (async () => {
   }
   ok(n > 3000, 'next-weight sweep ran: ' + n);
 })();
+// PRO lagging-muscle focus (2026-12-18): focus lift first, one more set than the other main lifts when it fits,
+// session length, caps and the effort limit unchanged; no focus = identical plan
+(function () {
+  const MS = Object.keys(OM.FOCUS_PATTERNS);
+  ok(MS.length === 8 && MS.join() === 'Chest,Back,Shoulders,Quads,Hamstrings,Glutes,Biceps,Triceps', 'eight focus muscles');
+  ok(OM.proFocus({ phase: 'cut', focus: 'Chest' }) === 'Chest' && OM.proFocus({ phase: 'cut' }) === null && OM.proFocus({ phase: 'cut', focus: 'toString' }) === null && OM.proFocus({ phase: 'cut', focus: 'Calves' }) === null && OM.proFocus(null) === null, 'proFocus accepts only known muscles');
+  const fb = { sex: 'male', age: 30, heightCm: 180, weightKg: 80, goalKg: 72, activity: 'desk', experience: 'advanced', pace: 'standard', injuries: [], parq: [] };
+  const mon = '2027-01-04';
+  let n = 0, gained = 0, tried = 0, firstOk = 0, firstN = 0;
+  for (const days of [[1, 3, 5], [1, 2, 4, 5], [1, 2, 3, 4, 5], [1, 2, 3, 4, 5, 6]]) for (const style of ['mix', 'weights', 'cardio']) for (const equipment of ['gym', 'dumbbells', 'bodyweight']) for (const phase of ['cut', 'bulk', 'maintain']) {
+    const p = { ...fb, days, style, equipment };
+    for (let i = 0; i < 42; i++) {
+      const d = OM.addDays(mon, i);
+      const w0 = JSON.stringify(OM.buildWorkout(d, p, mon, false, { phase }));
+      ok(JSON.stringify(OM.buildWorkout(d, p, mon, false, { phase, focus: 'Calves' })) === w0, 'unknown focus muscle changes nothing');
+      for (const m of MS) {
+        const w = OM.buildWorkout(d, p, mon, false, { phase, focus: m }); n++;
+        if (w.rest) continue;
+        ok(w.minutes >= 40 && w.minutes <= 46, `focus ${m} ${days.length}d ${style} ${equipment}: ${w.minutes} min`);
+        const its = w.blocks.flatMap(b => b.items || []);
+        its.forEach(it => ok(it.sets <= 5 && it.sets >= 1, 'sets 1–5 with focus'));
+        const fi = its.filter(it => it.focus);
+        ok(!!w.focus === fi.length > 0 && (!w.focus || w.focus === m), 'workout focus flag matches tagged items');
+        const main = its.filter(it => it.ex.kind === 'c' && !it.fill);
+        const ff = main.find(it => it.focus);
+        if (ff && m !== 'Biceps' && m !== 'Triceps') {
+          firstN++; if (main[0] === ff && its[0] === ff) firstOk++;
+          ok(ff.ex.patterns.some(pt => OM.FOCUS_PATTERNS[m].includes(pt)), 'focus lift trains the focus muscle');
+          if (!w.phase.deload) { const others = main.filter(it => it !== ff); if (others.length) ok(ff.sets >= Math.max(...others.map(it => it.sets)), `focus lift has at least as many sets as the other main lifts (${m})`); }
+          else ok(ff.sets <= 3, 'deload: no extra focus sets');
+        }
+        if (m === 'Biceps' || m === 'Triceps') {
+          const arms = its.filter(it => it.arm);
+          if (arms.length) ok(arms[0].ex.patterns[0] === (m === 'Biceps' ? 'bi' : 'tri'), `${m} focus: that arm exercise comes first in the arm work`);
+          ok(its.findIndex(it => it.arm) < 0 || its.findIndex(it => it.arm) > its.findIndex(it => it.ex.kind === 'c'), 'arm focus keeps compounds first');
+        }
+      }
+    }
+    if (phase === 'cut') {
+      const v0 = OM.weeklyVolume(mon, p, mon, false, { phase });
+      for (const m of MS) {
+        const v1 = OM.weeklyVolume(mon, p, mon, false, { phase, focus: m });
+        const a = v0.find(x => x.muscle === m).sets, b = v1.find(x => x.muscle === m).sets;
+        ok(b >= a, `focus never lowers that muscle's weekly sets (${m} ${days.length}d ${style} ${equipment}: ${a}→${b})`);
+        if (a > 0 && a < 20) { tried++; if (b > a) gained++; }
+      }
+    }
+  }
+  ok(firstN > 500 && firstOk === firstN, `focus lift is first in the session (${firstOk}/${firstN})`);
+  ok(tried > 50 && gained / tried >= 0.75, `focus adds weekly sets in most plans (${gained}/${tried})`);
+  // effort limit and cap still apply with a focus muscle
+  for (const lp of [{ ...fb, days: [1, 2, 4, 5], style: 'weights', equipment: 'gym', parq: [true] }, { ...fb, age: 16, days: [1, 3, 5], style: 'mix', equipment: 'dumbbells' }, { ...fb, sex: 'female', pregnant: true, days: [1, 2, 3, 4, 5, 6], style: 'weights', equipment: 'gym' }]) {
+    for (let i = 0; i < 42; i++) for (const m of MS) {
+      const w = OM.buildWorkout(OM.addDays(mon, i), lp, mon, !!(lp.parq || []).some(Boolean), { phase: 'cut', focus: m });
+      if (w.rest) continue;
+      ok(w.limit && w.limit.maxSets === 3, 'limit stays with focus');
+      w.blocks.flatMap(b => b.items || []).forEach(it => { if (it.ex.kind === 'c') ok(it.sets <= 3, `limited + focus ${m}: main lifts ≤ 3 sets (${it.ex.id} ${it.sets})`); ok(!/0–1/.test(it.rir), 'limited + focus: never 0–1 RIR'); });
+      ok(w.minutes >= 38 && w.minutes <= 47, 'limited + focus session length');
+    }
+  }
+  // free plans ignore a focus field
+  const free = { ...fb, days: [1, 3, 5], style: 'mix', equipment: 'gym' };
+  ok(JSON.stringify(OM.buildWorkout('2027-01-04', free, mon, false, null)) === JSON.stringify(OM.buildWorkout('2027-01-04', free, mon, false, { focus: 'Chest' })), 'no PRO phase: focus ignored');
+  ok(n > 30000, 'focus sweep ran: ' + n);
+})();
 // Exchange rates: PRO uses the BOJ selling rate (no card fee); the Store uses the BOJ midpoint plus about 2%
 ok(OM.PRO.boj.rate > 140 && OM.PRO.boj.rate < 180 && /^\d{4}-\d{2}-\d{2}$/.test(OM.PRO.boj.date), 'PRO.boj is a plausible dated BOJ rate');
 ok(OM.STORE.fx >= OM.PRO.boj.rate && OM.STORE.fx <= OM.PRO.boj.rate * 1.04, 'Store FX is the BOJ rate plus a small card fee');

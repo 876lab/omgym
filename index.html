@@ -105,6 +105,8 @@ main { padding-block: 6px 120px; display: grid; gap: 18px; }
 .pill.done { background: var(--iron); color: var(--on-iron); }
 .pill.store { background: var(--good-bg); color: var(--good); }
 .pill.pro { background: var(--mango); color: #2b1a00; }
+.pill.focus { background: var(--mango); color: #2b1a00; }
+
 .quick { display: grid; gap: 8px; }
 .quick .qrow { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .quick .qrow .label { min-width: 54px; }
@@ -682,6 +684,14 @@ var OM = (function () {
   // Set cap (owner decision 2026-12-14): main lifts at most 3 sets when limited (NSCA youth position statement, Faigenbaum 2009:
   // 1–3 sets, intermediate 2–3 sets of 8–12 reps; Garber 2011: 2–4 sets for adults). Adults (not under 18) may switch full
   // sets back on at their own risk (pro.fullSets, the date they accepted); the effort limit itself always stays.
+  // Lagging-muscle focus (added 2026-12-18, PRO training upgrades, fourth part). PRO users may pick one muscle group.
+  // Nunes 2021 (systematic review and meta-analysis, Eur J Sport Sci 21(2):149-157): strength gains are largest in the
+  // exercises done first in a session, while hypertrophy is similar either way, so the focus muscle's main compound lift
+  // goes first (arm focus keeps compounds first and only picks that arm exercise first). Pelland 2024 (dose-response
+  // meta-regression) and Schoenfeld 2017: more weekly sets give more growth, with diminishing returns, so the focus lift
+  // gets one more set and spare time goes to that muscle first. Caps, the effort limit and session length are unchanged.
+  var FOCUS_PATTERNS = { Chest: ['push_h'], Back: ['pull_h', 'pull_v'], Shoulders: ['push_v', 'delt'], Quads: ['squat', 'lunge'], Hamstrings: ['hinge'], Glutes: ['glute', 'hinge', 'lunge'], Biceps: ['bi'], Triceps: ['tri'] };
+  function proFocus(pro) { return pro && Object.prototype.hasOwnProperty.call(FOCUS_PATTERNS, pro.focus) ? pro.focus : null; }
   var LIMIT_SETS = 3;
   function proEffortLimit(p, caution, pro) {
     if (!p) return null;
@@ -850,6 +860,19 @@ var OM = (function () {
       sets = Math.max(phase.deload ? 1 : 2, Math.min(e.kind === 'c' ? cMax : 5, sets));
       items.push({ ex: e, sets: sets, reps: repsFor(e, exp, pro, !!limit), rest: restFor(e, exp), rir: phase.rir });
     });
+    // PRO lagging-muscle focus (added 2026-12-18): the focus muscle's main lift moves to the front and gets one more set.
+    var focus = pro && !tpl.cond ? proFocus(pro) : null, focusIt = null;
+    if (focus && FOCUS_PATTERNS[focus][0] !== 'bi' && FOCUS_PATTERNS[focus][0] !== 'tri') {
+      FOCUS_PATTERNS[focus].some(function (pt) {
+        focusIt = items.filter(function (it) { return it.ex.kind === 'c' && it.ex.patterns.indexOf(pt) >= 0; })[0] || null;
+        return !!focusIt;
+      });
+      if (focusIt) {
+        items.splice(items.indexOf(focusIt), 1); items.unshift(focusIt);
+        focusIt.focus = true;
+        if (!phase.deload) focusIt.sets = Math.min(cMax, focusIt.sets + 1);
+      }
+    }
     // circuit format for cardio style: shorter rests
     if (style === 'cardio' && !tpl.cond) items.forEach(function (it) { it.rest = Math.min(it.rest, 30); it.circuit = true; });
 
@@ -857,9 +880,22 @@ var OM = (function () {
     var guard = 0;
     while (total() > budgetMain && guard++ < 40) {
       var cand = items.filter(function (it) { return it.ex.kind !== 'c' && it.sets > 2; });
+      if (!cand.length) cand = items.filter(function (it) { return it.sets > 2 && it !== focusIt; });
       if (!cand.length) cand = items.filter(function (it) { return it.sets > 2; });
       if (!cand.length) { if (items.length > 3) { items.pop(); continue; } break; }
       cand.sort(function (a, b) { return b.sets - a.sets; })[0].sets--;
+    }
+    // focus lift keeps one set more than the other main lifts; on a tight mixed or cardio day it may take 2 minutes
+    // from the finisher (the person chose to prioritise that muscle)
+    if (focusIt && !phase.deload) {
+      var others = items.filter(function (it) { return it.ex.kind === 'c' && it !== focusIt; });
+      var want = Math.min(cMax, (others.length ? Math.max.apply(null, others.map(function (it) { return it.sets; })) : focusIt.sets - 1) + 1);
+      if (focusIt.sets < want) {
+        var was = focusIt.sets; focusIt.sets = want;
+        if (total() <= budgetMain) { /* fits */ }
+        else if (finisherMin >= 9 && total() <= budgetMain + 120) { budgetMain += 120; finisherMin -= 2; }
+        else focusIt.sets = was;
+      }
     }
     var arms = armWork();
     guard = 0;
@@ -867,20 +903,27 @@ var OM = (function () {
     while (total() < budgetMain - 150 && guard++ < 20 && !phase.deload) {
       var c2 = items.filter(function (it) { return it.ex.kind === 'c' && it.sets < cap; });
       if (!c2.length) break;
-      c2.sort(function (a, b) { return a.sets - b.sets; })[0].sets++;
-      if (total() > budgetMain) { c2[0].sets--; break; }
+      var pick = c2.sort(function (a, b) { return a.sets - b.sets; })[0];
+      if (focusIt && c2.indexOf(focusIt) >= 0 && focusIt.sets <= pick.sets) pick = focusIt;
+      pick.sets++;
+      if (total() > budgetMain) { pick.sets--; break; }
     }
     // spare time after the extra compound sets: arm work can go to 3 sets
     arms.forEach(function (it) { if (!phase.deload && it.sets < 3 && total() + (45 + it.rest) <= budgetMain) it.sets++; });
     // fill spare time with accessory work (mostly matters for weights-only sessions)
     var FILL = ['glute', 'delt', 'core', 'carry', 'lunge', 'pull_h', 'push_h', 'core'];
+    // with a focus muscle, spare time goes to that muscle first (only patterns the day already trains, so a Push day
+    // never gets a leg exercise); arm focus uses the arm work below instead
+    var focusFill = focus && focusIt ? FOCUS_PATTERNS[focus].filter(function (pt) { return tpl.slots.some(function (sl) { return sl[0] === pt; }) || pt === 'glute' || pt === 'delt'; }) : [];
+    if (focusFill.length) FILL = focusFill.concat(FILL);
     var fi = 0;
     while (total() < budgetMain - 240 && fi < FILL.length && items.length - arms.length < 8 && !tpl.cond) {
       var fl = candidates(FILL[fi], p).filter(function (e) { return !used[e.id]; });
       fi++;
       if (!fl.length) continue;
       var fe = fl[(s.cycle + fi) % fl.length]; used[fe.id] = 1;
-      var fit = { ex: fe, sets: phase.deload ? 2 : (fe.kind === 'c' ? 3 : (fe.kind === 'a' ? 3 : 2)), reps: repsFor(fe, exp, pro, !!limit), rest: style === 'cardio' ? 30 : restFor(fe, exp), rir: phase.rir, circuit: style === 'cardio', fill: true };
+      var fFocus = fi <= focusFill.length;
+      var fit = { ex: fe, sets: phase.deload ? 2 : (fe.kind === 'c' ? 3 : (fe.kind === 'a' ? 3 : 2)), reps: repsFor(fe, exp, pro, !!limit), rest: style === 'cardio' ? 30 : restFor(fe, exp), rir: phase.rir, circuit: style === 'cardio', fill: true, focus: fFocus || undefined };
       if (fe.kind === 'c') { fit.reps = '10–15'; fit.rest = Math.min(fit.rest, 60); }
       items.push(fit);
       while (total() > budgetMain + 30 && fit.sets > 1) fit.sets--;
@@ -897,7 +940,7 @@ var OM = (function () {
       // push days start with triceps, pull days with biceps; A and B days swap, and they swap again each week,
       // so when only one fits, a week still gets both
       var triFirst = s.key === 'PUSH' ? true : s.key === 'PULL' ? false : ((/_B$/.test(s.key) ? 1 : 0) + s.week) % 2 === 1;
-      var order = triFirst ? ['tri', 'bi'] : ['bi', 'tri'];
+      var order = focus === 'Triceps' ? ['tri', 'bi'] : focus === 'Biceps' ? ['bi', 'tri'] : triFirst ? ['tri', 'bi'] : ['bi', 'tri'];
       var picks = [];
       order.forEach(function (pt) {
         var l = candidates(pt, p).filter(function (e) { return !used[e.id]; });
@@ -936,7 +979,7 @@ var OM = (function () {
         }
       }
       if (!r && picks.length > 1) r = tryAdd(picks.slice(0, 1), false);
-      if (r) r.forEach(function (it) { used[it.ex.id] = 1; });
+      if (r) r.forEach(function (it) { used[it.ex.id] = 1; if (focus && FOCUS_PATTERNS[focus][0] === it.ex.patterns[0]) it.focus = true; });
       return r || [];
     }
     // arm work goes last, after the compound lifts and any extra accessory work
@@ -954,7 +997,8 @@ var OM = (function () {
     }
     blocks.push({ title: 'Cool-down', minutes: 5, lines: ['2–3 min easy walk with slow breathing', 'Stretch 30 s each: hip flexors, hamstrings, chest, upper back'] });
     var minutes = blocks.reduce(function (a, b) { return a + b.minutes; }, 0);
-    return { rest: false, key: s.key, title: tpl.name, week: s.week + 1, phase: phase, minutes: minutes, blocks: blocks, caution: !!caution, pro: !!pro, limit: limit };
+    var focusHere = items.some(function (it) { return it.focus; });
+    return { rest: false, key: s.key, title: tpl.name, week: s.week + 1, phase: phase, minutes: minutes, blocks: blocks, caution: !!caution, pro: !!pro, limit: limit, focus: focusHere ? focus : null };
   }
   // Hard sets per muscle group over one week (ACSM 2026: about 10+ sets per muscle a week for growth).
   var MUSCLES = { squat: ['Quads'], lunge: ['Quads', 'Glutes'], hinge: ['Hamstrings', 'Glutes'], glute: ['Glutes'], push_h: ['Chest', 'Triceps'], push_v: ['Shoulders', 'Triceps'], delt: ['Shoulders'], pull_h: ['Back', 'Biceps'], pull_v: ['Back', 'Biceps'], bi: ['Biceps'], tri: ['Triceps'] };
@@ -1056,10 +1100,10 @@ var OM = (function () {
         cornmeal: { u: '400 g bag (Foska)', g: 400, pr: 169, store: 'Loshusan', src: 'Loshusan Supermarket online', date: 'Oct 2026', conf: 'store' },
         flour: { u: '1 kg bag (JF Mills)', g: 1000, pr: 369, store: 'Loshusan', src: 'Loshusan online J$368.58; CAC survey J$322–350', date: 'Oct 2026', conf: 'store' },
         bread: { u: '2 lb loaf (Holsum hard dough, sliced)', g: 907, pr: 580, store: 'Shoppers Fair (Mandeville)', src: 'Owner\'s shelf photo, Shoppers Fair: Holsum hard dough sliced 907 g J$580 (National natural bran 907 g J$590). CAC survey Jul 2026: National 2 lb J$560 at 9 outlets incl. Hi-Lo', date: '28 Oct 2026', conf: 'store' },
-        sweetpot: { u: 'per lb, weighed', g: 454, pr: 350, weighed: true, store: 'Market', src: 'Observer Market Bag, Coronation Market', date: '4 Dec 2026', conf: 'market' },
+        sweetpot: { u: 'per lb, weighed', g: 454, pr: 400, weighed: true, store: 'Market', src: 'Observer Market Bag, Coronation Market', date: '11 Dec 2026', conf: 'market' },
         yam: { u: 'per lb, weighed', g: 454, pr: 500, weighed: true, store: 'Market', src: 'Observer Market Bag, Coronation Market', date: 'Aug 2026', conf: 'market' },
         gbanana: { u: 'per lb, weighed', g: 454, pr: 150, weighed: true, store: 'Market', src: 'Spanish Town Market J$400 a hand (about 1.4 kg), converted', date: 'Jul 2026', conf: 'market' },
-        ipotato: { u: 'per lb, weighed', g: 454, pr: 400, weighed: true, store: 'Market', src: 'Observer Market Bag, Coronation Market', date: '4 Dec 2026', conf: 'market' },
+        ipotato: { u: 'per lb, weighed', g: 454, pr: 350, weighed: true, store: 'Market', src: 'Observer Market Bag, Coronation Market', date: '11 Dec 2026', conf: 'market' },
         redpeas: { u: '1 lb bag', g: 454, pr: 650, store: 'Estimate', src: 'Online grocers J$250–882/lb; check your supermarket', date: 'Oct 2026', conf: 'estimate' },
         broadbeans: { u: '400 g tin (Lasco)', g: 400, pr: 290, store: 'Kingston supermarkets incl. Hi-Lo', src: 'CAC survey J$267–314', date: 'Jul 2026', conf: 'survey' },
         chicken: { u: 'whole frozen chicken (about 1.8 kg)', g: 1800, pr: 1710, store: 'Hi-Lo, Loshusan, PriceSmart and others', src: 'CAC survey J$849–1,033/kg (Jul 2026); agriculture ministry supermarket survey incl. Hi-Lo, Loshusan and PriceSmart J$849–950/kg', date: 'Jul 2026', conf: 'survey' },
@@ -1072,11 +1116,11 @@ var OM = (function () {
         milk: { u: '1 L carton', g: 1030, pr: 700, store: 'Estimate', src: 'Price guide, March 2026; check your supermarket', date: 'Mar 2026', conf: 'estimate' },
         callaloo: { u: '1 bundle (about 450 g)', g: 450, pr: 290, store: 'Estimate', src: 'MyVoice crop tracker J$638/kg retail', date: '13 Oct 2026', conf: 'estimate' },
         cabbage: { u: '1 head (about 1 kg)', g: 1000, pr: 900, store: 'Estimate', src: 'Reported J$500–1,400 a head in October (drought)', date: 'Oct 2026', conf: 'estimate' },
-        carrot: { u: '1 lb bag', g: 454, pr: 300, store: 'Market', src: 'Observer Market Bag, Coronation Market J$300/lb', date: '4 Dec 2026', conf: 'market' },
-        tomato: { u: 'per lb, weighed', g: 454, pr: 250, weighed: true, store: 'Market', src: 'Observer Market Bag, Coronation Market', date: '4 Dec 2026', conf: 'market' },
-        onion: { u: '3 lb bag', g: 1361, pr: 600, store: 'Estimate', src: 'J$200/lb at Coronation Market (Observer Market Bag), converted', date: '4 Dec 2026', conf: 'estimate' },
+        carrot: { u: '1 lb bag', g: 454, pr: 350, store: 'Market', src: 'Observer Market Bag, Coronation Market J$350/lb', date: '11 Dec 2026', conf: 'market' },
+        tomato: { u: 'per lb, weighed', g: 454, pr: 200, weighed: true, store: 'Market', src: 'Observer Market Bag, Coronation Market', date: '11 Dec 2026', conf: 'market' },
+        onion: { u: '3 lb bag', g: 1361, pr: 600, store: 'Estimate', src: 'J$200/lb at Coronation Market (Observer Market Bag), converted', date: '11 Dec 2026', conf: 'estimate' },
         scallion: { u: '1 bundle (about 100 g)', g: 100, pr: 70, store: 'Estimate', src: 'J$300/lb at Coronation Market (Observer Market Bag), converted', date: '23 Oct 2026', conf: 'estimate' },
-        pumpkin: { u: 'per lb, weighed', g: 454, pr: 250, weighed: true, store: 'Market', src: 'Observer Market Bag, Coronation Market', date: '4 Dec 2026', conf: 'market' },
+        pumpkin: { u: 'per lb, weighed', g: 454, pr: 200, weighed: true, store: 'Market', src: 'Observer Market Bag, Coronation Market', date: '11 Dec 2026', conf: 'market' },
         rbanana: { u: '1 hand (about 6, 700 g)', g: 700, pr: 500, store: 'Estimate', src: 'J$1,000 a dozen at Coronation Market, converted', date: 'Aug 2026', conf: 'estimate' },
         greekyog: { u: '1.13 kg tub (Chobani plain)', g: 1130, pr: 3100, tier: 3, store: 'JA Deals (online grocer)', src: 'JA Deals J$2,700 before GCT; usually at PriceSmart and the larger Hi-Lo and Loshusan stores', date: 'Oct 2026', conf: 'store' },
         cottage: { u: '16 oz tub (imported)', g: 454, pr: 1300, tier: 3, store: 'Estimate', src: 'No Jamaican shelf price found online; US price (US$2.87 for 24 oz) × import costs. Not every store stocks it: try PriceSmart or Hi-Lo', date: 'Oct 2026', conf: 'estimate' },
@@ -1100,7 +1144,7 @@ var OM = (function () {
         stewbeef: { u: '1 kg pack, boneless stew beef', g: 1000, pr: 1900, tier: 2, store: 'Hi-Lo, Loshusan, PriceSmart and other Kingston supermarkets', src: 'Agriculture ministry survey via CAC: boneless beef stew J$1,850–1,949/kg before GCT (week ending 21 Feb 2026)', date: 'Feb 2026', conf: 'survey' },
         fish: { u: 'per lb, weighed (snapper fryers)', g: 454, pr: 1020, weighed: true, tier: 2, store: 'Hi-Lo, Loshusan, PriceSmart and other Kingston supermarkets', src: 'Agriculture ministry survey via CAC: snapper fryers J$1,703–2,794/kg (about J$1,020/lb mid-range), week ending 21 Feb 2026', date: 'Feb 2026', conf: 'survey' },
         sourdough: { u: '1.5 lb loaf', g: 680, pr: 1200, tier: 3, store: 'Estimate', src: 'Bakery and supermarket sourdough is a premium loaf; check your store', date: 'Oct 2026', conf: 'estimate' },
-        lettuce: { u: 'per lb, weighed', g: 454, pr: 500, weighed: true, tier: 2, store: 'Market', src: 'Observer Market Bag, Coronation Market J$500/lb', date: '4 Dec 2026', conf: 'market' },
+        lettuce: { u: 'per lb, weighed', g: 454, pr: 250, weighed: true, tier: 2, store: 'Market', src: 'Observer Market Bag, Coronation Market J$250/lb', date: '11 Dec 2026', conf: 'market' },
         cucumber: { u: 'per lb, weighed', g: 454, pr: 300, weighed: true, store: 'Estimate', src: 'Typical market price; check your market', date: 'Oct 2026', conf: 'estimate' },
         chickpeas: { u: '400 g tin (Grace)', g: 400, pr: 330, store: 'Estimate', src: 'Loshusan stocks Grace 400 g but its price is not readable online; estimated from tinned broad beans (CAC J$267–314). Check your store', date: 'Oct 2026', conf: 'estimate' }
       }
@@ -1240,6 +1284,7 @@ var OM = (function () {
   ];
   // What's new, newest first. The nightly improvement run adds an entry here.
   var CHANGES = [
+    { d: '2026-12-18', t: 'PRO: pick a muscle to bring up', b: ['PRO plans can now focus on one muscle that lags behind (chest, back, shoulders, quads, hamstrings, glutes, biceps or triceps). Pick it on the PRO plan under "Muscle to bring up".', 'On days that train it, its main lift moves to the start of the session, when you are freshest, and gets one more set than your other main lifts. Spare time goes to it first, and a Focus tag shows which exercise it is. Sessions stay 45 minutes.', 'Research shows the exercise you do first gains the most strength, and more weekly sets build more muscle, so this is where extra effort pays off. Give it 8–12 weeks, then switch.', 'Market prices (Coronation Market, 11 Dec): lettuce down to J$250/lb, tomatoes J$200, pumpkin J$200 and Irish potato J$350/lb; carrots up to J$350 and sweet potato J$400/lb. PRO invoices now use J$159.08 per US$ (Bank of Jamaica, 16 Dec).'] },
     { d: '2026-12-14', t: 'PRO is 18+, and safer set counts', b: ['PRO is now for adults: the invoice form asks you to confirm you are 18 or over, and a plan that says you are under 18 can\'t start PRO.', 'When PRO effort is limited (a health-screen yes, pregnancy or under 18), main lifts are capped at 3 sets, as the youth and adult training guidelines suggest.', 'Adults can switch full sets back on from the PRO plan, after reading a short disclaimer, at their own risk. Reps and effort stay limited either way, and you can go back to 3 sets any time.', 'Fixed: the invoice header no longer runs off the side of a phone screen while you wait for payment to be confirmed.'] },
     { d: '2026-12-11', t: 'Clear note when PRO effort is limited', b: ['If you answered yes on the health screen, are pregnant or are under 18, PRO now says so plainly on Today and on the PRO plan, instead of quietly easing off.', 'In those cases PRO training stops every set with 1–2 reps or more left and uses 8–12 reps on the main lifts, never heavy 5–8 rep sets close to failure.', 'Once your doctor clears you, change your health answer under Plan → Edit my details and the full PRO training comes back.', 'Market prices (Coronation Market, 4 Dec): onions J$200/lb, carrots J$300, sweet potato J$350, pumpkin J$250; Irish potato up to J$400 and tomatoes J$250/lb. PRO invoices now use J$159.44 per US$ (Bank of Jamaica, 8 Dec).'] },
     { d: '2026-12-04', t: 'PRO recovery days', b: ['PRO rest days now have their own plan on Today: a 20–30 minute easy walk, a short warm-up and a 17-minute stretch routine for hips, hamstrings, glutes, calves, chest, lats and upper back.', 'Hold each stretch 30 seconds, twice a side: about a minute for each muscle, as the American College of Sports Medicine advises. Stretch to mild tightness, never pain.', 'Sore knees, back or shoulders get gentler stretches instead. Rest days now keep your PRO marker (for example PRO Cut) at the top too.', 'Market prices (Coronation Market, 27 Nov): tomatoes down to J$200/lb, lettuce J$500/lb, carrots J$350/lb, Irish potato J$250/lb and onions J$250/lb. PRO invoices now use J$159.12 per US$ (Bank of Jamaica, 3 Dec).'] },
@@ -1571,7 +1616,7 @@ var OM = (function () {
   // Pricing per item: Amazon price + US sales tax, converted to J$; freight per lb; Jamaica Customs charges on CIF;
   // then the seller's markup on the landed cost, rounded up.
   var STORE = {
-    fx: 162, fxDate: '2026-12-08', fxNote: 'J$158.64 per US$ (Bank of Jamaica, 8 Dec 2026, the latest published rate found on 11 Dec: J$159.44 per the Jamaica Observer Forex report of the BOJ daily trading summary; buying not given, so the midpoint uses the usual ~J$1.6 buy/sell spread) plus about 2% card fee',
+    fx: 161, fxDate: '2026-12-16', fxNote: 'J$158.28 per US$ (Bank of Jamaica, 16 Dec 2026, the latest published rate found on 18 Dec: J$159.08 per the Jamaica Observer Forex report of the BOJ daily trading summary; buying not given, so the midpoint uses the usual ~J$1.6 buy/sell spread) plus about 2% card fee',
     freightPerLb: 600, freightNote: 'Freight forwarder rate, J$600 per lb (owner)',
     usSalesTax: 0.07, usTaxNote: 'Miami-Dade sales tax 7% on Amazon orders to a Florida forwarder; refundable through tax-exempt@amazon.com with the airway bill',
     duty: 0.20, gct: 0.15, scf: 0.003, envLevy: 0.0085, stampDuty: 100, stampOver: 5500,
@@ -1703,7 +1748,7 @@ var OM = (function () {
   // The app checks the signature with this public key, so links cannot be made up or edited.
   var PRO = {
     priceUsd: 10, graceDays: 3, graceEveryDays: 30, remindDays: 5,
-    boj: { rate: 159.44, date: '2026-12-08', note: 'Bank of Jamaica rate, 8 Dec 2026 (the latest published found on 11 Dec, via the Jamaica Observer Forex report of the BOJ daily trading summary)' },
+    boj: { rate: 159.08, date: '2026-12-16', note: 'Bank of Jamaica rate, 16 Dec 2026 (the latest published found on 18 Dec, via the Jamaica Observer Forex report of the BOJ daily trading summary)' },
     bank: { holder: 'CARGILL BROWN', bank: 'Scotiabank', type: 'Chequing', number: '90605 000606999', currency: 'JMD' },
     paypal: 'Cargill.brown@gmail.com', // owner's PayPal (US$)
     lynk: '', // owner's Lynk username (J$ at the BOJ rate); when set, Lynk is offered first
@@ -1982,7 +2027,7 @@ var OM = (function () {
     candidates: candidates, EX: EX, ING: ING, PRICES: PRICES, MEALS: MEALS, SLOTS: SLOTS, TOPUP: TOPUP,
     BUDGETS: BUDGETS, LIKEABLE: LIKEABLE, budgetTier: budgetTier, cuisineOf: cuisineOf, ingName: ingName, weekCostByTier: weekCostByTier, mealCtx: mealCtx,
     priceTable: priceTable, planDay: planDay, shoppingList: shoppingList, excludedTags: excludedTags,
-    trend: trend, suggestAdjust: suggestAdjust, nextLoad: nextLoad, proEffortLimit: proEffortLimit, fullSetsDisclaimer: fullSetsDisclaimer, LIMIT_SETS: LIMIT_SETS, parseLoad: parseLoad, topReps: topReps, GOAL_PICKS: GOAL_PICKS, goalFromWeight: goalFromWeight, goalPickOf: goalPickOf, goalCheck: goalCheck, DISH_PICS: DISH_PICS, DISH_PIC: DISH_PIC, BASE_PIC: BASE_PIC, dishPic: dishPic, CHANGES: CHANGES, changeKey: changeKey, unseenChanges: unseenChanges, BUILD: BUILD, buildChoices: buildChoices, cleanDef: cleanDef, builtMeal: builtMeal, exportCode: exportCode, parseDataCode: parseDataCode, dataSummary: dataSummary, PRO_PHASES: PRO_PHASES, weeklyVolume: weeklyVolume, PRO: PRO, PRO_METHODS: PRO_METHODS, addMonths: addMonths, newProId: newProId, proJmd: proJmd, invoiceNo: invoiceNo, proProofText: proProofText, parseProof: parseProof, proCanon: proCanon, proLink: proLink, parseProLink: parseProLink, proVerify: proVerify, proSign: proSign, proStatus: proStatus, graceAllowed: graceAllowed, nextPeriod: nextPeriod, compactDate: compact, proPayMethods: proPayMethods, expandDate: expand, niceDay: niceDay, PRO_FIELDS: PRO_FIELDS,
+    trend: trend, suggestAdjust: suggestAdjust, nextLoad: nextLoad, proEffortLimit: proEffortLimit, proFocus: proFocus, FOCUS_PATTERNS: FOCUS_PATTERNS, fullSetsDisclaimer: fullSetsDisclaimer, LIMIT_SETS: LIMIT_SETS, parseLoad: parseLoad, topReps: topReps, GOAL_PICKS: GOAL_PICKS, goalFromWeight: goalFromWeight, goalPickOf: goalPickOf, goalCheck: goalCheck, DISH_PICS: DISH_PICS, DISH_PIC: DISH_PIC, BASE_PIC: BASE_PIC, dishPic: dishPic, CHANGES: CHANGES, changeKey: changeKey, unseenChanges: unseenChanges, BUILD: BUILD, buildChoices: buildChoices, cleanDef: cleanDef, builtMeal: builtMeal, exportCode: exportCode, parseDataCode: parseDataCode, dataSummary: dataSummary, PRO_PHASES: PRO_PHASES, weeklyVolume: weeklyVolume, PRO: PRO, PRO_METHODS: PRO_METHODS, addMonths: addMonths, newProId: newProId, proJmd: proJmd, invoiceNo: invoiceNo, proProofText: proProofText, parseProof: parseProof, proCanon: proCanon, proLink: proLink, parseProLink: parseProLink, proVerify: proVerify, proSign: proSign, proStatus: proStatus, graceAllowed: graceAllowed, nextPeriod: nextPeriod, compactDate: compact, proPayMethods: proPayMethods, expandDate: expand, niceDay: niceDay, PRO_FIELDS: PRO_FIELDS,
     STORE: STORE, PRODUCTS: PRODUCTS, productById: productById, variantOf: variantOf, cartKey: cartKey, parseKey: parseKey, normalizeCart: normalizeCart, amazonLink: amazonLink, itemTitle: itemTitle, orderId: orderId, orderUrl: orderUrl, parseOrder: parseOrder, orderSummary: orderSummary, waSafe: waSafe, PRODUCT_PRICES_NOTE: PRODUCT_PRICES_NOTE, PRICE_CONF: PRICE_CONF, priceCheck: priceCheck, landed: landed, productView: productView, orderText: orderText, slotOptions: slotOptions, LOSS_RATE: LOSS_RATE
   };
 })();
@@ -2149,6 +2194,7 @@ if (typeof module !== 'undefined') module.exports = OM;
     h += '<section class="card hero">';
     if (w.rest && w.note) h += '<p class="small pronote">' + esc(w.note) + '</p>';
     if (!w.rest && w.limit) h += '<div class="flag warn prolimit" id="prolimit"><strong>' + esc(w.limit.title) + '.</strong> ' + esc(w.limit.text) + '</div>';
+    if (!w.rest && w.focus) h += '<p class="small focusline" id="focusline"><span class="pill focus">Focus</span> <strong>' + esc(w.focus) + ' focus:</strong> ' + (w.focus === 'Biceps' || w.focus === 'Triceps' ? 'this arm exercise is picked first and gets any spare time.' : 'its main lift comes first today, with an extra set when there is room.') + '</p>';
     if (!w.rest) h += '<p class="small"><strong>' + esc(w.phase.name) + ':</strong> ' + esc(w.phase.note) + (w.caution && !w.limit ? ' Keep effort moderate until your doctor clears you.' : '') + '</p>';
     w.blocks.forEach(function (b, bi) {
       h += '<div class="block"><div class="blockhead"><h3>' + esc(b.title) + '</h3><span class="small muted num">' + b.minutes + ' min</span></div>';
@@ -2157,7 +2203,7 @@ if (typeof module !== 'undefined') module.exports = OM;
       (b.items || []).forEach(function (it, bi2) {
         var id = it.ex.id, doneSets = (dd.sets && dd.sets[id]) || 0, lr = S.loads[id], lo = lr && typeof lr === 'object' ? (lr.d === D ? lr.prev : lr) : null, last = lo ? lo.v : '';
         if (it.arm && !(b.items[bi2 - 1] || {}).arm) h += '<p class="small muted armnote">' + (it.superset ? '<strong>Arm superset:</strong> do one set of each arm exercise back to back, then rest. ' : '<strong>Arm work:</strong> ') + (it.optional ? 'Optional, if you have time and energy left after the main lifts.' : 'Done after the main lifts, which already work your arms.') + '</p>';
-        h += '<div class="ex' + (it.arm ? ' arm' : '') + '"><div><div class="name">' + esc(it.ex.name) + (it.optional ? ' <span class="pill">Optional</span>' : '') + '</div><div class="rx">' + it.sets + ' × ' + esc(it.reps) + ' · ' + (it.superset && !it.rest ? 'then straight to the next' : 'rest ' + it.rest + ' s') + (it.ex.kind === 'c' || it.ex.kind === 'a' ? ' · ' + esc(it.rir) + ' reps in reserve' : '') + '</div></div><div></div>';
+        h += '<div class="ex' + (it.arm ? ' arm' : '') + '"><div><div class="name">' + esc(it.ex.name) + (it.optional ? ' <span class="pill">Optional</span>' : '') + (it.focus ? ' <span class="pill focus">Focus</span>' : '') + '</div><div class="rx">' + it.sets + ' × ' + esc(it.reps) + ' · ' + (it.superset && !it.rest ? 'then straight to the next' : 'rest ' + it.rest + ' s') + (it.ex.kind === 'c' || it.ex.kind === 'a' ? ' · ' + esc(it.rir) + ' reps in reserve' : '') + '</div></div><div></div>';
         var nx = (it.ex.kind === 'c' || it.ex.kind === 'a') && lo ? nextHint(it, lo, lr, w, p) : null;
         if (nx) h += '<div class="nextload small" data-kind="' + nx.kind + '"><strong>Next weight:</strong> ' + esc(nx.text) + '</div>';
         h += '<div class="sets">';
@@ -2675,6 +2721,13 @@ if (typeof module !== 'undefined') module.exports = OM;
     var vol = OM.weeklyVolume(mon, p, startDate(), T.caution, plan);
     h += '<h3 style="margin-top:6px">Hard sets this week</h3><p class="small muted">About 10 or more sets per muscle a week builds muscle; on a cut, keeping volume up protects it.</p><div class="vol">' + vol.map(function (v) { var pc = Math.min(100, v.sets / 20 * 100); return '<div class="volrow"><span class="small">' + v.muscle + '</span><div class="bar' + (v.sets < 10 ? ' over' : '') + '"><i style="width:' + pc + '%"></i></div><span class="small num">' + v.sets + '</span></div>'; }).join('') + '</div>';
     if (vol.some(function (v) { return v.sets < 10; })) h += '<p class="small muted">Under 10 sets (orange): add a training day or extra sets for those muscles when you have time.</p>';
+    var fo = OM.proFocus(plan);
+    h += '<h3 style="margin-top:6px">Muscle to bring up</h3><p class="small muted">Pick one muscle that lags behind. Its main lift moves to the start of the session, when you are freshest, and gets one more set than the other main lifts when it fits. Spare time goes to it first. Other muscles may lose a set to make room, and sessions stay 45 minutes.</p>';
+    h += '<div class="seg focuspick" role="group" aria-label="Muscle to bring up"><button class="chip" data-act="profocus" data-m="" aria-pressed="' + !fo + '">None</button>' + Object.keys(OM.FOCUS_PATTERNS).map(function (m) { return '<button class="chip" data-act="profocus" data-m="' + m + '" aria-pressed="' + (fo === m) + '">' + m + '</button>'; }).join('') + '</div>';
+    if (fo) {
+      var fv = vol.filter(function (v) { return v.muscle === fo; })[0];
+      h += '<p class="small" id="focusnote"><strong>' + esc(fo) + ' focus:</strong> ' + (fv && fv.sets ? fv.sets + ' hard sets this week.' : 'your current days don\'t train ' + esc(fo.toLowerCase()) + ' directly, so nothing changes yet. Add a training day or change your style to give it room.') + (fo === 'Biceps' || fo === 'Triceps' ? ' Arm work still comes after the main lifts; on days with room for only one arm exercise, it will be this one.' : '') + (lim && lim.maxSets ? ' The ' + OM.LIMIT_SETS + '-set cap still applies.' : '') + ' Give it 8–12 weeks, then switch to another muscle or None.</p>';
+    }
     return h + '</section>';
   }
   function startProInvoice() {
@@ -3066,8 +3119,9 @@ if (typeof module !== 'undefined') module.exports = OM;
         acceptLink(qi >= 0 ? raw.slice(qi) : raw).then(function (r) { proLinkError = r.ok ? '' : r.msg; proNotice = r.ok ? r : null; if (r.ok) proView = r.f.inv; render(); if (r.ok) toast('PRO unlocked'); });
         break;
       case 'copyprolink': try { navigator.clipboard.writeText(location.href.split('#')[0]).then(function () { toast('Link copied'); }, function () { toast('Copy the link from the address bar'); }); } catch (e) { toast('Copy the link from the address bar'); } break;
-      case 'prophase': PD.plan = Object.assign({ phase: t.dataset.ph, rate: OM.PRO_PHASES[t.dataset.ph].def }, PD.plan && PD.plan.fullSets ? { fullSets: PD.plan.fullSets } : {}); proSave(); render(); toast('PRO ' + OM.PRO_PHASES[t.dataset.ph].label + ' is on'); break;
+      case 'prophase': PD.plan = Object.assign({ phase: t.dataset.ph, rate: OM.PRO_PHASES[t.dataset.ph].def }, PD.plan && PD.plan.fullSets ? { fullSets: PD.plan.fullSets } : {}, PD.plan && OM.proFocus(PD.plan) ? { focus: PD.plan.focus } : {}); proSave(); render(); toast('PRO ' + OM.PRO_PHASES[t.dataset.ph].label + ' is on'); break;
       case 'prorate': PD.plan.rate = Number(t.dataset.r); proSave(); render(); break;
+      case 'profocus': if (PD.plan) { if (t.dataset.m && OM.FOCUS_PATTERNS[t.dataset.m]) PD.plan.focus = t.dataset.m; else delete PD.plan.focus; proSave(); render(); toast(PD.plan.focus ? PD.plan.focus + ' focus on' : 'No focus muscle'); } break;
       case 'fullsets': if (PD.plan) { if (t.dataset.on === '1') PD.plan.fullSets = TODAY; else delete PD.plan.fullSets; proSave(); render(); toast(t.dataset.on === '1' ? 'Full sets on, at your own risk' : 'Back to ' + OM.LIMIT_SETS + ' sets on main lifts'); } break;
       case 'emptybag': S.cart = {}; orderCopied = false; save(); render(); break;
       case 'gostore': storeCat = 'all'; go('store'); var el = document.getElementById('var-' + t.dataset.id); if (el) { el.scrollIntoView({ block: 'center' }); el.focus(); } break;

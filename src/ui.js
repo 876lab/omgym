@@ -158,6 +158,7 @@
     h += '<section class="card hero">';
     if (w.rest && w.note) h += '<p class="small pronote">' + esc(w.note) + '</p>';
     if (!w.rest && w.limit) h += '<div class="flag warn prolimit" id="prolimit"><strong>' + esc(w.limit.title) + '.</strong> ' + esc(w.limit.text) + '</div>';
+    if (!w.rest && w.focus) h += '<p class="small focusline" id="focusline"><span class="pill focus">Focus</span> <strong>' + esc(w.focus) + ' focus:</strong> ' + (w.focus === 'Biceps' || w.focus === 'Triceps' ? 'this arm exercise is picked first and gets any spare time.' : 'its main lift comes first today, with an extra set when there is room.') + '</p>';
     if (!w.rest) h += '<p class="small"><strong>' + esc(w.phase.name) + ':</strong> ' + esc(w.phase.note) + (w.caution && !w.limit ? ' Keep effort moderate until your doctor clears you.' : '') + '</p>';
     w.blocks.forEach(function (b, bi) {
       h += '<div class="block"><div class="blockhead"><h3>' + esc(b.title) + '</h3><span class="small muted num">' + b.minutes + ' min</span></div>';
@@ -166,7 +167,7 @@
       (b.items || []).forEach(function (it, bi2) {
         var id = it.ex.id, doneSets = (dd.sets && dd.sets[id]) || 0, lr = S.loads[id], lo = lr && typeof lr === 'object' ? (lr.d === D ? lr.prev : lr) : null, last = lo ? lo.v : '';
         if (it.arm && !(b.items[bi2 - 1] || {}).arm) h += '<p class="small muted armnote">' + (it.superset ? '<strong>Arm superset:</strong> do one set of each arm exercise back to back, then rest. ' : '<strong>Arm work:</strong> ') + (it.optional ? 'Optional, if you have time and energy left after the main lifts.' : 'Done after the main lifts, which already work your arms.') + '</p>';
-        h += '<div class="ex' + (it.arm ? ' arm' : '') + '"><div><div class="name">' + esc(it.ex.name) + (it.optional ? ' <span class="pill">Optional</span>' : '') + '</div><div class="rx">' + it.sets + ' × ' + esc(it.reps) + ' · ' + (it.superset && !it.rest ? 'then straight to the next' : 'rest ' + it.rest + ' s') + (it.ex.kind === 'c' || it.ex.kind === 'a' ? ' · ' + esc(it.rir) + ' reps in reserve' : '') + '</div></div><div></div>';
+        h += '<div class="ex' + (it.arm ? ' arm' : '') + '"><div><div class="name">' + esc(it.ex.name) + (it.optional ? ' <span class="pill">Optional</span>' : '') + (it.focus ? ' <span class="pill focus">Focus</span>' : '') + '</div><div class="rx">' + it.sets + ' × ' + esc(it.reps) + ' · ' + (it.superset && !it.rest ? 'then straight to the next' : 'rest ' + it.rest + ' s') + (it.ex.kind === 'c' || it.ex.kind === 'a' ? ' · ' + esc(it.rir) + ' reps in reserve' : '') + '</div></div><div></div>';
         var nx = (it.ex.kind === 'c' || it.ex.kind === 'a') && lo ? nextHint(it, lo, lr, w, p) : null;
         if (nx) h += '<div class="nextload small" data-kind="' + nx.kind + '"><strong>Next weight:</strong> ' + esc(nx.text) + '</div>';
         h += '<div class="sets">';
@@ -684,6 +685,13 @@
     var vol = OM.weeklyVolume(mon, p, startDate(), T.caution, plan);
     h += '<h3 style="margin-top:6px">Hard sets this week</h3><p class="small muted">About 10 or more sets per muscle a week builds muscle; on a cut, keeping volume up protects it.</p><div class="vol">' + vol.map(function (v) { var pc = Math.min(100, v.sets / 20 * 100); return '<div class="volrow"><span class="small">' + v.muscle + '</span><div class="bar' + (v.sets < 10 ? ' over' : '') + '"><i style="width:' + pc + '%"></i></div><span class="small num">' + v.sets + '</span></div>'; }).join('') + '</div>';
     if (vol.some(function (v) { return v.sets < 10; })) h += '<p class="small muted">Under 10 sets (orange): add a training day or extra sets for those muscles when you have time.</p>';
+    var fo = OM.proFocus(plan);
+    h += '<h3 style="margin-top:6px">Muscle to bring up</h3><p class="small muted">Pick one muscle that lags behind. Its main lift moves to the start of the session, when you are freshest, and gets one more set than the other main lifts when it fits. Spare time goes to it first. Other muscles may lose a set to make room, and sessions stay 45 minutes.</p>';
+    h += '<div class="seg focuspick" role="group" aria-label="Muscle to bring up"><button class="chip" data-act="profocus" data-m="" aria-pressed="' + !fo + '">None</button>' + Object.keys(OM.FOCUS_PATTERNS).map(function (m) { return '<button class="chip" data-act="profocus" data-m="' + m + '" aria-pressed="' + (fo === m) + '">' + m + '</button>'; }).join('') + '</div>';
+    if (fo) {
+      var fv = vol.filter(function (v) { return v.muscle === fo; })[0];
+      h += '<p class="small" id="focusnote"><strong>' + esc(fo) + ' focus:</strong> ' + (fv && fv.sets ? fv.sets + ' hard sets this week.' : 'your current days don\'t train ' + esc(fo.toLowerCase()) + ' directly, so nothing changes yet. Add a training day or change your style to give it room.') + (fo === 'Biceps' || fo === 'Triceps' ? ' Arm work still comes after the main lifts; on days with room for only one arm exercise, it will be this one.' : '') + (lim && lim.maxSets ? ' The ' + OM.LIMIT_SETS + '-set cap still applies.' : '') + ' Give it 8–12 weeks, then switch to another muscle or None.</p>';
+    }
     return h + '</section>';
   }
   function startProInvoice() {
@@ -1075,8 +1083,9 @@
         acceptLink(qi >= 0 ? raw.slice(qi) : raw).then(function (r) { proLinkError = r.ok ? '' : r.msg; proNotice = r.ok ? r : null; if (r.ok) proView = r.f.inv; render(); if (r.ok) toast('PRO unlocked'); });
         break;
       case 'copyprolink': try { navigator.clipboard.writeText(location.href.split('#')[0]).then(function () { toast('Link copied'); }, function () { toast('Copy the link from the address bar'); }); } catch (e) { toast('Copy the link from the address bar'); } break;
-      case 'prophase': PD.plan = Object.assign({ phase: t.dataset.ph, rate: OM.PRO_PHASES[t.dataset.ph].def }, PD.plan && PD.plan.fullSets ? { fullSets: PD.plan.fullSets } : {}); proSave(); render(); toast('PRO ' + OM.PRO_PHASES[t.dataset.ph].label + ' is on'); break;
+      case 'prophase': PD.plan = Object.assign({ phase: t.dataset.ph, rate: OM.PRO_PHASES[t.dataset.ph].def }, PD.plan && PD.plan.fullSets ? { fullSets: PD.plan.fullSets } : {}, PD.plan && OM.proFocus(PD.plan) ? { focus: PD.plan.focus } : {}); proSave(); render(); toast('PRO ' + OM.PRO_PHASES[t.dataset.ph].label + ' is on'); break;
       case 'prorate': PD.plan.rate = Number(t.dataset.r); proSave(); render(); break;
+      case 'profocus': if (PD.plan) { if (t.dataset.m && OM.FOCUS_PATTERNS[t.dataset.m]) PD.plan.focus = t.dataset.m; else delete PD.plan.focus; proSave(); render(); toast(PD.plan.focus ? PD.plan.focus + ' focus on' : 'No focus muscle'); } break;
       case 'fullsets': if (PD.plan) { if (t.dataset.on === '1') PD.plan.fullSets = TODAY; else delete PD.plan.fullSets; proSave(); render(); toast(t.dataset.on === '1' ? 'Full sets on, at your own risk' : 'Back to ' + OM.LIMIT_SETS + ' sets on main lifts'); } break;
       case 'emptybag': S.cart = {}; orderCopied = false; save(); render(); break;
       case 'gostore': storeCat = 'all'; go('store'); var el = document.getElementById('var-' + t.dataset.id); if (el) { el.scrollIntoView({ block: 'center' }); el.focus(); } break;

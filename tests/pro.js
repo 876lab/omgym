@@ -126,6 +126,46 @@ let pass = 0, fail = 0; const ok = (c, m) => { if (c) pass++; else { fail++; con
     await page.click('nav [data-tab=today]'); await page.waitForTimeout(150);
     ok(await page.locator('#prolimit').count() === 0, 'answer back to no: note gone');
   }
+  // Lagging-muscle focus (2026-12-18): pick a muscle on the PRO plan; its main lift goes first on Today with a Focus tag
+  {
+    await page.click('#probtn'); await page.waitForTimeout(150);
+    ok(await page.isVisible('.focuspick') && /Muscle to bring up/i.test(await page.locator('#view').innerText()), 'PRO plan shows the muscle-to-bring-up picker');
+    ok(await page.getAttribute('[data-act=profocus][data-m=""]', 'aria-pressed') === 'true', 'no focus muscle by default');
+    let picked = null;
+    for (const m of ['Chest', 'Back', 'Quads', 'Shoulders', 'Hamstrings', 'Glutes']) {
+      await page.click('#probtn'); await page.waitForTimeout(100);
+      await page.click(`[data-act=profocus][data-m="${m}"]`); await page.waitForTimeout(150);
+      if (m === 'Chest') {
+        const pd = await page.evaluate(() => JSON.parse(localStorage.getItem('omgym-pro')));
+        ok(pd.plan.focus === 'Chest' && pd.plan.phase === 'cut', 'focus saved on the PRO plan, phase kept');
+        ok(/Chest focus:/.test(await page.innerText('#focusnote')) && /8–12 weeks/.test(await page.innerText('#focusnote')), 'focus note on the plan card');
+        ok(!(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1)), 'focus picker fits a phone');
+        await page.screenshot({ path: OUT + '/shot-pro-focus.png', fullPage: true });
+        await page.click('[data-act=prophase][data-ph=maintain]'); await page.click('[data-act=prophase][data-ph=cut]');
+        ok((await page.evaluate(() => JSON.parse(localStorage.getItem('omgym-pro')))).plan.focus === 'Chest', 'switching phase keeps the focus muscle');
+      }
+      await page.click('nav [data-tab=today]'); await page.waitForTimeout(150);
+      if (await page.locator('#focusline').count()) { picked = m; break; }
+    }
+    ok(!!picked, 'Today shows a focus line for a muscle trained today');
+    if (picked) {
+      ok(new RegExp(picked + ' focus').test(await page.innerText('#focusline')), 'focus line names the muscle');
+      const first = await page.locator('.hero .ex').first().innerText();
+      ok(/Focus/i.test(first), 'the first exercise on Today is the focus lift, tagged Focus');
+      ok(!(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1)), 'focus line fits a phone');
+      await page.emulateMedia({ colorScheme: 'dark' });
+      const c = await page.evaluate(() => { const e = document.querySelector('.pill.focus'); const cs = getComputedStyle(e); return [cs.color, cs.backgroundColor]; });
+      ok(c[0] !== c[1], 'Focus tag readable in dark');
+      await page.screenshot({ path: OUT + '/shot-pro-focus-today-dark.png', fullPage: true });
+      await page.emulateMedia({ colorScheme: 'light' });
+      await page.screenshot({ path: OUT + '/shot-pro-focus-today.png', fullPage: true });
+    }
+    await page.click('#probtn'); await page.waitForTimeout(100);
+    await page.click('[data-act=profocus][data-m=""]'); await page.waitForTimeout(150);
+    ok(!('focus' in (await page.evaluate(() => JSON.parse(localStorage.getItem('omgym-pro')))).plan), 'None removes the focus muscle');
+    await page.click('nav [data-tab=today]'); await page.waitForTimeout(150);
+    ok(await page.locator('#focusline').count() === 0, 'no focus line without a focus muscle');
+  }
   await page.click('nav [data-tab=food]'); let topSeen = false;
   for (let i = 0; i < 4 && !topSeen; i++) { topSeen = /PRO top-up/.test(await page.locator('#view').innerText()); if (!topSeen) await page.click('[data-act=fd][data-n="1"]'); }
   ok(topSeen, 'PRO meals include a protein top-up');
