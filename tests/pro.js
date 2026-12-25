@@ -176,8 +176,41 @@ let pass = 0, fail = 0; const ok = (c, m) => { if (c) pass++; else { fail++; con
       ok(!(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1)), 'superset note fits a phone');
       await page.screenshot({ path: OUT + '/shot-pro-superset.png', fullPage: true });
     }
+    // PRO top set + back-off sets (2026-12-25): the first main lift starts with one heavier top set; look through this week
+    { let found = false, deload = /Deload phase/.test(await page.innerText('.dayhead'));
+      const wds = await page.locator('.wd[data-d]').evaluateAll(es => es.map(e => e.getAttribute('data-d')));
+      for (const d of [null].concat(wds)) {
+        if (d) { await page.click('.wd[data-d="' + d + '"]'); await page.waitForTimeout(120); }
+        if (/Deload phase/.test(await page.innerText('.dayhead'))) deload = true;
+        if (await page.locator('.topnote').count()) { found = true; break; }
+      }
+      ok(found || deload, 'a PRO lifting day this week shows a top set (or it is a deload week)');
+      if (found) {
+        ok(await page.locator('.topnote').count() === 1 && await page.locator('.pill.top').count() === 1, 'one top-set lift a session');
+        const tn = await page.innerText('.topnote');
+        ok(/Top set:/.test(tn) && /heavier set/.test(tn) && /10% off/.test(tn) && /back-off sets/.test(tn) && /Log your top-set weight/.test(tn), 'top-set note says what to do: ' + tn);
+        const ex = page.locator('.ex.topset');
+        ok(/top set/i.test(await ex.locator('.name').innerText()), 'top-set lift tagged');
+        const rx = await ex.locator('.rx').innerText();
+        ok(/^1 top set × (5–6|6–8) · .* reps in reserve, then \d back-off sets × (7–8|8–10) at about 90%/.test(rx), 'top-set prescription: ' + rx);
+        const first = ex.locator('.setbox').first();
+        ok((await first.innerText()).trim() === 'T' && /^Top set of /.test(await first.getAttribute('aria-label')), 'first set box is the top set');
+        ok(/^Back-off set 1 of /.test(await ex.locator('.setbox').nth(1).getAttribute('aria-label')), 'next set boxes are back-off sets');
+        ok(!/swing|push-up|lunge|split squat|step-up/i.test(await ex.locator('.name').innerText()), 'top set is on a loadable two-leg or upper lift');
+        ok(!(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1)), 'top-set note fits a phone');
+        await ex.scrollIntoViewIfNeeded();
+        await page.screenshot({ path: OUT + '/shot-pro-topset.png', fullPage: false });
+        await page.emulateMedia({ colorScheme: 'dark' });
+        const c = await page.evaluate(() => { const e = document.querySelector('.pill.top'); const cs = getComputedStyle(e); return [cs.color, cs.backgroundColor]; });
+        ok(c[0] !== c[1], 'Top set tag readable in dark');
+        await page.screenshot({ path: OUT + '/shot-pro-topset-dark.png', fullPage: false });
+        await page.emulateMedia({ colorScheme: 'light' });
+      }
+      if (await page.locator('#otherday [data-act=wday]').count()) { await page.click('#otherday [data-act=wday]'); await page.waitForTimeout(120); }
+    }
     await page.click('#probtn'); await page.waitForTimeout(150);
     ok(/supersets/.test(await page.locator('#view').innerText()), 'PRO plan explains supersets');
+    ok(/Top set \+ back-off sets:/.test(await page.innerText('#topsetinfo')), 'PRO plan explains top set + back-off sets');
     await page.click('nav [data-tab=today]'); await page.waitForTimeout(150);
   }
   await page.click('nav [data-tab=food]'); let topSeen = false;

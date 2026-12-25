@@ -355,6 +355,38 @@ var OM = (function () {
     if (e.kind === 'a') return '12–15';
     return exp === 'advanced' ? '6–10' : exp === 'intermediate' ? '8–12' : '10–12';
   }
+  // PRO top set + back-off sets (added 2026-12-25, PRO training upgrades, last part). On healthy PRO lifting days the
+  // session's first main lift starts with one heavier top set at the low end of the reps, then the other sets are
+  // back-off sets about 10% lighter for the rest of the range (the first loadable lift in TOP_OK if the first is a swing
+  // or bodyweight move). Same sets, same time, same weekly volume.
+  // Rodriguez, Hanney, Kolber, Cheatham. Utility of back-off sets: an overview. Strength Cond J 2021;43(5):65-76 (a heavy
+  // set, then planned lighter sets keep the target reps and volume that a constant load would lose).
+  // Androulakis-Korakakis et al. Front Sports Act Living 2021;3:713655 (a heavy top set plus back-off sets gave more
+  // strength than the top set alone in powerlifters; back-offs were lighter and easier). Angleri 2017 (Eur J Appl Physiol
+  // 117:359-369): changing the load across sets (pyramid) gave the same muscle and strength as constant load when volume
+  // matched, so this is about strength practice and variety, not more muscle. Off in deload weeks, on cardio style and
+  // conditioning days, and whenever PRO effort is limited (health screen, pregnancy, under 18). Needs 3+ sets.
+  // Only loadable lifts that are safe to work heavy for 5–8 reps get a top set: no swings (ballistic), bodyweight moves,
+  // assisted pull-ups (the load is assistance) or single-leg balance lifts.
+  var TOP_OK = ['bbsquat', 'goblet', 'legpress', 'bbrdl', 'dbrdl', 'hipthrust', 'bench', 'dbbench', 'floorpress', 'cablerow', 'dbrow', 'dbpress', 'landmine', 'pulldown'];
+  var BACKOFF_PCT = 90;
+  function topSetPlan(pro, phase) {
+    var cut = pro && pro.phase === 'cut';
+    return { reps: cut ? '5–6' : '6–8', rir: phase.rir, backReps: cut ? '7–8' : '8–10', backRir: phase.name === 'Push' ? '1–2' : '2', backPct: BACKOFF_PCT };
+  }
+  function markTopSet(items, on, pro, phase, p) {
+    items.forEach(function (it) { delete it.top; });
+    if (!on || (p && p.equipment === 'bodyweight')) return null; // nothing to load
+    var lead = items.filter(function (it) { return it.ex.kind === 'c' && !it.arm && TOP_OK.indexOf(it.ex.id) >= 0 && it.sets >= 3; })[0];
+    if (!lead) return null;
+    lead.top = topSetPlan(pro, phase);
+    return lead;
+  }
+  function backoffLoad(w, u) {
+    var step = u === 'lb' ? 5 : 2.5, b = Math.round(w * BACKOFF_PCT / 100 / step) * step;
+    if (b >= w) b = w - step;
+    return b > 0 ? b : null;
+  }
   // Next-session weight from the last logged weight (added 2026-11-27).
   // ACSM 2009 progression position stand: add 2–10% when every set reaches the top of the reps;
   // here 2.5% for upper-body and 5% for lower-body lifts, at least one small plate step (2.5 kg / 5 lb).
@@ -374,6 +406,14 @@ var OM = (function () {
   // o: { ex, last: {v, d}, prev: {v, d} | null, unit: 'kg' | 'lb', deload: bool (this session), lastDeload: bool,
   //      setsDone: number | null, setsPlanned: number | null, reps: '8–12', pro: bool }
   function nextLoad(o) {
+    var r = nextLoad0(o && o.top ? Object.assign({}, o, { reps: o.top.reps }) : o);
+    if (!r || !o.top || r.kind === 'deload') return r;
+    var b = backoffLoad(r.w, r.u);
+    r.text = 'Top set: ' + r.text.charAt(0).toLowerCase() + r.text.slice(1) + (b ? ' Back-off sets: about ' + fmtLoad(b, r.u) + '.' : '');
+    r.back = b;
+    return r;
+  }
+  function nextLoad0(o) {
     if (!o || !o.ex || !o.last || (o.ex.kind !== 'c' && o.ex.kind !== 'a')) return null;
     var L = parseLoad(o.last.v, o.unit); if (!L) return null;
     var step = L.u === 'lb' ? 5 : 2.5, was = fmtLoad(L.w, L.u);
@@ -705,12 +745,16 @@ var OM = (function () {
           pBlock.items = grpMove.concat(rest);
           lead.focus = true;
           plain.focus = focus;
+          var tp = markTopSet(pBlock.items, !!(pro && !limit && !phase.deload && !tpl.cond && style !== 'cardio'), pro, phase, p);
+          plain.topSet = tp ? tp.ex.id : null;
         }
         return plain;
       }
     }
+    var topOn = !!(pro && !limit && !phase.deload && !tpl.cond && style !== 'cardio');
+    var topIt = markTopSet(items, topOn, pro, phase, p);
     var focusHere = items.some(function (it) { return it.focus; });
-    return { rest: false, key: s.key, title: tpl.name, week: s.week + 1, phase: phase, minutes: minutes, blocks: blocks, caution: !!caution, pro: !!pro, limit: limit, focus: focusHere ? focus : null };
+    return { rest: false, topSet: topIt ? topIt.ex.id : null, key: s.key, title: tpl.name, week: s.week + 1, phase: phase, minutes: minutes, blocks: blocks, caution: !!caution, pro: !!pro, limit: limit, focus: focusHere ? focus : null };
   }
   // Hard sets per muscle group over one week (ACSM 2026: about 10+ sets per muscle a week for growth).
   var MUSCLES = { squat: ['Quads'], lunge: ['Quads', 'Glutes'], hinge: ['Hamstrings', 'Glutes'], glute: ['Glutes'], push_h: ['Chest', 'Triceps'], push_v: ['Shoulders', 'Triceps'], delt: ['Shoulders'], pull_h: ['Back', 'Biceps'], pull_v: ['Back', 'Biceps'], bi: ['Biceps'], tri: ['Triceps'] };
@@ -925,7 +969,7 @@ var OM = (function () {
   /* ---------- meal templates ---------- */
   // pr: protein options (preference/cost picks), cb: carb options, fx: fixed [id, grams, optional]
   var MEALS = [
-    { id: 'b_oats', slot: 'b', name: 'Oats porridge with peanut butter & banana, eggs on the side', pr: ['egg'], cb: ['oats'], fx: [['milk', 150, 1], ['pb', 15, 1], ['rbanana', 80, 1]], how: 'Simmer the oats in water for 5 min with a pinch of cinnamon and nutmeg. Boil the eggs 9 min.', howIf: { milk: ' Use the milk for part of the water.', rbanana: ' Top with sliced banana.', pb: ' Stir in the peanut butter.' } },
+    { id: 'b_oats', slot: 'b', name: 'Oats porridge with peanut butter & banana, eggs on the side', nameIf: [[['pb', 'rbanana'], 'Oats porridge with peanut butter & banana, eggs on the side'], [['rbanana'], 'Oats porridge with banana, eggs on the side'], [['pb'], 'Oats porridge with peanut butter, eggs on the side'], [[], 'Oats porridge, eggs on the side']], pr: ['egg'], cb: ['oats'], fx: [['milk', 150, 1], ['pb', 15, 1], ['rbanana', 80, 1]], how: 'Simmer the oats in water for 5 min with a pinch of cinnamon and nutmeg. Boil the eggs 9 min.', howIf: { milk: ' Use the milk for part of the water.', rbanana: ' Top with sliced banana.', pb: ' Stir in the peanut butter.' } },
     { id: 'b_callaloo', cu: 'jm', slot: 'b', name: 'Steamed callaloo & scrambled eggs with hard dough bread', pr: ['egg', 'sardines'], cb: ['bread', 'sweetpot'], fx: [['callaloo', 120], ['onion', 30], ['tomato', 50], ['oil', 5]], how: 'Sauté onion and tomato in the oil, add chopped callaloo with a splash of water, cover 6–8 min. Scramble the eggs (or flake the sardines) into the pan. Serve with bread or boiled sweet potato.' },
     { id: 'b_mackerel', cu: 'jm', slot: 'b', name: 'Mackerel & tomato stew with boiled green banana', pr: ['mackerel', 'sardines'], cb: ['gbanana', 'yam', 'ipotato'], fx: [['onion', 30], ['tomato', 60], ['scallion', 10], ['oil', 5]], how: 'Peel and boil green banana 15–20 min. Sauté onion, escallion and tomato, add the fish with its sauce, add thyme and black pepper, simmer 5 min.' },
     { id: 'b_cornmeal', cu: 'jm', slot: 'b', name: 'Cornmeal porridge with boiled eggs', pr: ['egg'], cb: ['cornmeal'], fx: [['milk', 200, 1]], how: 'Whisk cornmeal into cold water, then bring to a boil while stirring. Add the milk, nutmeg and vanilla, simmer 10 min. Use less sweetener than usual.' },
@@ -997,6 +1041,7 @@ var OM = (function () {
   ];
   // What's new, newest first. The nightly improvement run adds an entry here.
   var CHANGES = [
+    { d: '2026-12-25', t: 'PRO top set + back-off sets', b: ['On PRO lifting days, the first barbell, dumbbell or machine lift now starts with one heavier top set (5–6 reps on a cut, 6–8 otherwise). Then take about 10% off the weight for the rest of the sets, a few more reps each.', 'It is the same number of sets and the same 45 minutes, with heavier practice for strength. The set boxes show T for the top set, and Next weight suggests both the top-set and back-off weights. Log your top-set weight.', 'Not in deload weeks, on cardio style, on bodyweight plans, or when PRO effort is limited (health screen, pregnancy, under 18).', 'Fixed: with a peanut allergy, the oats breakfast was still called "with peanut butter" even though none was in it.'] },
     { d: '2026-12-18', t: 'PRO supersets: more sets in 45 minutes', b: ['PRO now pairs main lifts for different muscles as supersets: a set of one (say, bench press), straight into a set of the other (say, rows), then rest. Each muscle still gets about 2 minutes between its own sets.', 'That fits more sets into the same 45 minutes. On a 3-day mixed plan, back, legs and hamstrings go from about 6 to 9 hard sets a week, and chest from 4 to 6.', 'Biceps or triceps as your muscle to bring up now works on full-body plans too: the arm exercise takes the core or carry slot, except in your first session of the week.', 'Supersets feel harder, so they stay off when PRO effort is limited (a health-screen yes, pregnancy or under 18).'] },
     { d: '2026-12-18', t: 'PRO: pick a muscle to bring up', b: ['PRO plans can now focus on one muscle that lags behind (chest, back, shoulders, quads, hamstrings, glutes, biceps or triceps). Pick it on the PRO plan under "Muscle to bring up".', 'On days that train it, its main lift moves to the start of the session, when you are freshest, and gets one more set than your other main lifts. Spare time goes to it first, and a Focus tag shows which exercise it is. Sessions stay 45 minutes.', 'Research shows the exercise you do first gains the most strength, and more weekly sets build more muscle, so this is where extra effort pays off. Give it 8–12 weeks, then switch.', 'Market prices (Coronation Market, 11 Dec): lettuce down to J$250/lb, tomatoes J$200, pumpkin J$200 and Irish potato J$350/lb; carrots up to J$350 and sweet potato J$400/lb. PRO invoices now use J$159.08 per US$ (Bank of Jamaica, 16 Dec).'] },
     { d: '2026-12-14', t: 'PRO is 18+, and safer set counts', b: ['PRO is now for adults: the invoice form asks you to confirm you are 18 or over, and a plan that says you are under 18 can\'t start PRO.', 'When PRO effort is limited (a health-screen yes, pregnancy or under 18), main lifts are capped at 3 sets, as the youth and adult training guidelines suggest.', 'Adults can switch full sets back on from the PRO plan, after reading a short disclaimer, at their own risk. Reps and effort stay limited either way, and you can go back to 3 sets any time.', 'Fixed: the invoice header no longer runs off the side of a phone screen while you wait for payment to be confirmed.'] },
@@ -1282,6 +1327,9 @@ var OM = (function () {
   function mealName(m, pt) {
     var fx = m.items.filter(function (it) { return it.role === 'fixed' && ING[it.id].grp === 'Vegetables & fruit'; })[0];
     var t = (m.tpl.names && m.tpl.names[m.protId]) || m.tpl.name;
+    // nameIf (fixed 2026-12-25): a name that mentions optional foods follows what is actually in the meal, so a peanut
+    // allergy never shows "peanut butter" in the dish name
+    if (m.tpl.nameIf) { var has = {}; m.items.forEach(function (it) { has[it.id] = 1; }); var alt = m.tpl.nameIf.filter(function (a) { return a[0].every(function (id) { return has[id]; }); })[0]; if (alt) t = alt[1]; }
     t = t.replace('{p}', shortName(m.protId, pt)).replace('{c}', shortName(m.carbId, pt)).replace('{f}', fx ? shortName(fx.id, pt) : 'vegetables');
     return cap1(t);
   }
@@ -1330,7 +1378,7 @@ var OM = (function () {
   // Pricing per item: Amazon price + US sales tax, converted to J$; freight per lb; Jamaica Customs charges on CIF;
   // then the seller's markup on the landed cost, rounded up.
   var STORE = {
-    fx: 161, fxDate: '2026-12-16', fxNote: 'J$158.28 per US$ (Bank of Jamaica, 16 Dec 2026, the latest published rate found on 18 Dec: J$159.08 per the Jamaica Observer Forex report of the BOJ daily trading summary; buying not given, so the midpoint uses the usual ~J$1.6 buy/sell spread) plus about 2% card fee',
+    fx: 162, fxDate: '2026-12-23', fxNote: 'J$158.99 per US$ (Bank of Jamaica, 23 Dec 2026, the latest published rate found on 25 Dec: J$159.79 per the Jamaica Observer Forex report of the BOJ daily trading summary; buying not given, so the midpoint uses the usual ~J$1.6 buy/sell spread) plus about 2% card fee',
     freightPerLb: 600, freightNote: 'Freight forwarder rate, J$600 per lb (owner)',
     usSalesTax: 0.07, usTaxNote: 'Miami-Dade sales tax 7% on Amazon orders to a Florida forwarder; refundable through tax-exempt@amazon.com with the airway bill',
     duty: 0.20, gct: 0.15, scf: 0.003, envLevy: 0.0085, stampDuty: 100, stampOver: 5500,
@@ -1462,7 +1510,7 @@ var OM = (function () {
   // The app checks the signature with this public key, so links cannot be made up or edited.
   var PRO = {
     priceUsd: 10, graceDays: 3, graceEveryDays: 30, remindDays: 5,
-    boj: { rate: 159.08, date: '2026-12-16', note: 'Bank of Jamaica rate, 16 Dec 2026 (the latest published found on 18 Dec, via the Jamaica Observer Forex report of the BOJ daily trading summary)' },
+    boj: { rate: 159.79, date: '2026-12-23', note: 'Bank of Jamaica rate, 23 Dec 2026 (the latest published found on 25 Dec, via the Jamaica Observer Forex report of the BOJ daily trading summary)' },
     bank: { holder: 'CARGILL BROWN', bank: 'Scotiabank', type: 'Chequing', number: '90605 000606999', currency: 'JMD' },
     paypal: 'Cargill.brown@gmail.com', // owner's PayPal (US$)
     lynk: '', // owner's Lynk username (J$ at the BOJ rate); when set, Lynk is offered first
@@ -1741,7 +1789,7 @@ var OM = (function () {
     candidates: candidates, EX: EX, ING: ING, PRICES: PRICES, MEALS: MEALS, SLOTS: SLOTS, TOPUP: TOPUP,
     BUDGETS: BUDGETS, LIKEABLE: LIKEABLE, budgetTier: budgetTier, cuisineOf: cuisineOf, ingName: ingName, weekCostByTier: weekCostByTier, mealCtx: mealCtx,
     priceTable: priceTable, planDay: planDay, shoppingList: shoppingList, excludedTags: excludedTags,
-    trend: trend, suggestAdjust: suggestAdjust, nextLoad: nextLoad, proEffortLimit: proEffortLimit, proFocus: proFocus, FOCUS_PATTERNS: FOCUS_PATTERNS, fullSetsDisclaimer: fullSetsDisclaimer, LIMIT_SETS: LIMIT_SETS, parseLoad: parseLoad, topReps: topReps, GOAL_PICKS: GOAL_PICKS, goalFromWeight: goalFromWeight, goalPickOf: goalPickOf, goalCheck: goalCheck, DISH_PICS: DISH_PICS, DISH_PIC: DISH_PIC, BASE_PIC: BASE_PIC, dishPic: dishPic, CHANGES: CHANGES, changeKey: changeKey, unseenChanges: unseenChanges, BUILD: BUILD, buildChoices: buildChoices, cleanDef: cleanDef, builtMeal: builtMeal, exportCode: exportCode, parseDataCode: parseDataCode, dataSummary: dataSummary, PRO_PHASES: PRO_PHASES, weeklyVolume: weeklyVolume, PRO: PRO, PRO_METHODS: PRO_METHODS, addMonths: addMonths, newProId: newProId, proJmd: proJmd, invoiceNo: invoiceNo, proProofText: proProofText, parseProof: parseProof, proCanon: proCanon, proLink: proLink, parseProLink: parseProLink, proVerify: proVerify, proSign: proSign, proStatus: proStatus, graceAllowed: graceAllowed, nextPeriod: nextPeriod, compactDate: compact, proPayMethods: proPayMethods, expandDate: expand, niceDay: niceDay, PRO_FIELDS: PRO_FIELDS,
+    trend: trend, suggestAdjust: suggestAdjust, nextLoad: nextLoad, topSetPlan: topSetPlan, backoffLoad: backoffLoad, TOP_OK: TOP_OK, BACKOFF_PCT: BACKOFF_PCT, proEffortLimit: proEffortLimit, proFocus: proFocus, FOCUS_PATTERNS: FOCUS_PATTERNS, fullSetsDisclaimer: fullSetsDisclaimer, LIMIT_SETS: LIMIT_SETS, parseLoad: parseLoad, topReps: topReps, GOAL_PICKS: GOAL_PICKS, goalFromWeight: goalFromWeight, goalPickOf: goalPickOf, goalCheck: goalCheck, DISH_PICS: DISH_PICS, DISH_PIC: DISH_PIC, BASE_PIC: BASE_PIC, dishPic: dishPic, CHANGES: CHANGES, changeKey: changeKey, unseenChanges: unseenChanges, BUILD: BUILD, buildChoices: buildChoices, cleanDef: cleanDef, builtMeal: builtMeal, exportCode: exportCode, parseDataCode: parseDataCode, dataSummary: dataSummary, PRO_PHASES: PRO_PHASES, weeklyVolume: weeklyVolume, PRO: PRO, PRO_METHODS: PRO_METHODS, addMonths: addMonths, newProId: newProId, proJmd: proJmd, invoiceNo: invoiceNo, proProofText: proProofText, parseProof: parseProof, proCanon: proCanon, proLink: proLink, parseProLink: parseProLink, proVerify: proVerify, proSign: proSign, proStatus: proStatus, graceAllowed: graceAllowed, nextPeriod: nextPeriod, compactDate: compact, proPayMethods: proPayMethods, expandDate: expand, niceDay: niceDay, PRO_FIELDS: PRO_FIELDS,
     STORE: STORE, PRODUCTS: PRODUCTS, productById: productById, variantOf: variantOf, cartKey: cartKey, parseKey: parseKey, normalizeCart: normalizeCart, amazonLink: amazonLink, itemTitle: itemTitle, orderId: orderId, orderUrl: orderUrl, parseOrder: parseOrder, orderSummary: orderSummary, waSafe: waSafe, PRODUCT_PRICES_NOTE: PRODUCT_PRICES_NOTE, PRICE_CONF: PRICE_CONF, priceCheck: priceCheck, landed: landed, productView: productView, orderText: orderText, slotOptions: slotOptions, LOSS_RATE: LOSS_RATE
   };
 })();

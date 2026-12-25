@@ -168,6 +168,7 @@ for (const region of ['JM', 'US', 'OTHER']) for (const diet of diets) for (const
         }
       }
       const ids = plan.meals.map(m => m.tpl && m.tpl.id); plan.meals.forEach(m => m.name && ok(!/\{[pcf]\}/.test(m.name), 'name filled'));
+      plan.meals.forEach(m => { if (m.name && m.items && !m.custom) { ok(!/peanut butter/i.test(m.name) || m.items.some(it => it.id === 'pb'), `dish name only says peanut butter when it is in the meal (${m.name}, ${al})`); if (al.includes('peanut')) ok(!/peanut/i.test(m.name), `peanut allergy: no peanut in dish names (${m.name})`); } });
       ok(ids[1] !== ids[2], 'lunch differs from dinner');
       kErr.push((plan.tot.k - T2.kcal) / T2.kcal); if (diet !== 'vegan') kErrMain.push(Math.abs(plan.tot.k - T2.kcal) / T2.kcal); else kErrVegan.push(Math.abs(plan.tot.k - T2.kcal) / T2.kcal);
       pRatio.push(plan.tot.p / T2.protein);
@@ -985,6 +986,83 @@ const proSig = (async () => {
     const a = Object.fromEntries(OM.weeklyVolume(mon, p, mon, false, { phase: 'cut' }).map(v => [v.muscle, v.sets]));
     const b = Object.fromEntries(OM.weeklyVolume(mon, p, mon, false, { phase: 'cut', focus: m }).map(v => [v.muscle, v.sets]));
     ok(b[m] > a[m], `3-day full-body ${m} focus adds weekly ${m} sets (${a[m]} → ${b[m]}, ${eq})`);
+  }
+})();
+// PRO top set + back-off sets (2026-12-25): the first main lift on healthy PRO lifting days; same sets and time;
+// off in deloads, cardio style, conditioning days, limited plans and free plans
+(function () {
+  const fb = { sex: 'male', age: 30, heightCm: 180, weightKg: 80, goalKg: 72, activity: 'desk', experience: 'advanced', pace: 'standard', injuries: [], parq: [] };
+  const mon = '2027-01-04';
+  const tc = OM.topSetPlan({ phase: 'cut' }, { name: 'Push', rir: '0–1' }), tb = OM.topSetPlan({ phase: 'bulk' }, { name: 'Build', rir: '2' }), tm = OM.topSetPlan({ phase: 'maintain' }, { name: 'Push', rir: '0–1' });
+  ok(tc.reps === '5–6' && tc.backReps === '7–8' && tc.rir === '0–1' && tc.backRir === '1–2' && tc.backPct === 90, 'cut top set 5–6, back-off 7–8 at 90%');
+  ok(tb.reps === '6–8' && tb.backReps === '8–10' && tb.rir === '2' && tb.backRir === '2', 'bulk top set 6–8, back-off 8–10');
+  ok(tm.reps === '6–8' && tm.backReps === '8–10', 'maintain top set 6–8');
+  ok(OM.BACKOFF_PCT === 90, 'back-off about 10% lighter');
+  let lift = 0, withTop = 0, focusTop = 0;
+  for (const days of [[1, 3, 5], [1, 2, 4, 5], [1, 2, 3, 4, 5], [1, 2, 3, 4, 5, 6]]) for (const style of ['mix', 'weights', 'cardio']) for (const equipment of ['gym', 'dumbbells', 'bodyweight']) for (const injuries of [[], ['back'], ['knees', 'shoulders']]) {
+    const p = { ...fb, days, style, equipment, injuries };
+    for (let i = 0; i < 42; i++) {
+      const d = OM.addDays(mon, i);
+      for (const pro of [{ phase: 'cut' }, { phase: 'bulk', focus: 'Back' }, { phase: 'maintain', focus: 'Quads' }, { phase: 'cut', focus: 'Biceps' }]) {
+        const w = OM.buildWorkout(d, p, mon, false, pro);
+        if (w.rest) continue;
+        const its = w.blocks.flatMap(b => b.items || []);
+        const tops = its.filter(it => it.top);
+        ok(tops.length <= 1, 'at most one top set lift a session');
+        if (style === 'cardio' || w.key === 'COND' || w.phase.deload) { ok(tops.length === 0 && !w.topSet, `no top set on cardio style, conditioning days or deload weeks (${style} ${w.key} ${w.phase.name})`); continue; }
+        if (equipment === 'bodyweight') { ok(tops.length === 0, 'bodyweight plans: no top set (nothing to load)'); continue; }
+        lift++;
+        if (!tops.length) continue;
+        withTop++;
+        const t = tops[0], firstC = its.filter(it => it.ex.kind === 'c' && !it.arm && OM.TOP_OK.includes(it.ex.id) && it.sets >= 3)[0];
+        ok(t === firstC, `top set is on the session's first loadable main lift (${t.ex.id})`);
+        ok(!['swing', 'pushup', 'inclpush', 'bwsquat', 'invrow', 'bagrow', 'pike', 'asspull', 'revlunge', 'splitsq', 'stepup', 'boxsquat'].includes(t.ex.id), 'never a top set on swings, bodyweight, assisted or single-leg lifts');
+        ok(w.topSet === t.ex.id, 'workout names its top-set lift');
+        ok(t.sets >= 3 && t.sets <= 5, `top set lift has 1 top + 2–4 back-off sets (${t.sets})`);
+        ok(t.top.reps === (pro.phase === 'cut' ? '5–6' : '6–8') && t.top.rir === w.phase.rir, 'top set reps and effort follow the phase');
+        ok(w.minutes >= 40 && w.minutes <= 46, `top set sessions stay 40–46 min (${w.minutes})`);
+        const fi = its.filter(it => it.focus)[0];
+        if (fi && fi.ex.kind === 'c' && fi.sets >= 3 && OM.TOP_OK.includes(fi.ex.id)) { ok(t === fi, `focus lift takes the top set (${pro.focus})`); focusTop++; }
+      }
+    }
+  }
+  console.log(`Top set: ${withTop}/${lift} PRO gym/dumbbell lifting days, focus lift ${focusTop}`);
+  ok(lift > 2000 && withTop / lift > 0.8 && focusTop > 300, `most PRO lifting days start with a top set (${withTop}/${lift}; focus ${focusTop})`);
+  // the top set changes no sets, so weekly volume is identical with and without it (marking is presentation only)
+  const strip = w => JSON.stringify(w, (k, v) => (k === 'top' || k === 'topSet') ? undefined : v);
+  const p0 = { ...fb, days: [1, 2, 4, 5], style: 'weights', equipment: 'gym' };
+  const w0 = OM.buildWorkout('2027-01-04', p0, mon, false, { phase: 'cut' });
+  ok(w0.topSet && /"sets":/.test(strip(w0)) && !/"top"/.test(strip(w0)), 'top-set fields are separate from sets');
+  // never for limited or free plans
+  for (const lp of [{ ...fb, days: [1, 2, 4, 5], style: 'weights', equipment: 'gym', parq: [true] }, { ...fb, age: 16, days: [1, 3, 5], style: 'mix', equipment: 'gym' }, { ...fb, sex: 'female', pregnant: true, days: [1, 2, 3, 4, 5, 6], style: 'mix', equipment: 'dumbbells' }]) {
+    for (const fs of [null, '2026-12-14']) for (let i = 0; i < 42; i++) {
+      const w = OM.buildWorkout(OM.addDays(mon, i), lp, mon, !!(lp.parq || []).some(Boolean), { phase: 'cut', fullSets: fs });
+      if (!w.rest) ok(!w.topSet && !w.blocks.flatMap(b => b.items || []).some(it => it.top), 'no top set when PRO effort is limited (even with full sets)');
+    }
+  }
+  for (const exp of ['beginner', 'intermediate', 'advanced']) for (let i = 0; i < 42; i++) {
+    const w = OM.buildWorkout(OM.addDays(mon, i), { ...fb, experience: exp, days: [1, 2, 4, 5], style: 'weights', equipment: 'gym' }, mon, false, null);
+    if (!w.rest) ok(!w.topSet && !w.blocks.flatMap(b => b.items || []).some(it => it.top), 'free plans: no top set');
+  }
+  // Next weight for a top-set lift: top set weight plus a back-off weight about 10% lighter
+  const bench = OM.EX ? OM.EX.filter(e => e.patterns.includes('push_h') && e.kind === 'c')[0] : null;
+  const ex = bench || { id: 'x', kind: 'c', patterns: ['push_h'] }, sq = { id: 'y', kind: 'c', patterns: ['squat'] };
+  const top = OM.topSetPlan({ phase: 'cut' }, { name: 'Push', rir: '0–1' });
+  let r = OM.nextLoad({ ex, last: { v: '100', d: '2027-01-04' }, unit: 'kg', reps: '5–8', top });
+  ok(r.kind === 'up' && r.w === 102.5 && r.back === 92.5 && /^Top set: try 102\.5 kg if every set reached 6 reps/.test(r.text) && /Back-off sets: about 92\.5 kg\./.test(r.text), 'top set next weight: ' + r.text);
+  r = OM.nextLoad({ ex: sq, last: { v: '225 lb', d: '2027-01-04' }, unit: 'kg', reps: '6–10', top: OM.topSetPlan({ phase: 'bulk' }, { name: 'Build', rir: '2' }) });
+  ok(r.u === 'lb' && r.w === 235 && r.back === 210 && /8 reps/.test(r.text), 'top set in pounds: ' + r.text);
+  r = OM.nextLoad({ ex, last: { v: '100', d: '2027-01-04' }, unit: 'kg', reps: '5–8', top, setsDone: 2, setsPlanned: 4 });
+  ok(r.kind === 'same' && r.back === 90 && /^Top set: stay at 100 kg/.test(r.text), 'missed sets: same top set, back-off 90 kg');
+  r = OM.nextLoad({ ex, last: { v: '100', d: '2027-01-04' }, unit: 'kg', reps: '5–8', top, deload: true, pro: true });
+  ok(r.kind === 'deload' && !/Top set|Back-off/.test(r.text), 'deload hint unchanged');
+  const plainR = OM.nextLoad({ ex, last: { v: '100', d: '2027-01-04' }, unit: 'kg', reps: '5–8' });
+  ok(!/Top set|Back-off/.test(plainR.text) && /8 reps/.test(plainR.text), 'lifts without a top set unchanged');
+  for (let w = 2.5; w <= 300; w += 2.5) for (const u of ['kg', 'lb']) {
+    const b = OM.backoffLoad(w, u), step = u === 'lb' ? 5 : 2.5;
+    if (b == null) { ok(w <= step, 'back-off only missing for the smallest weight'); continue; }
+    ok(b < w && b > 0 && Math.abs(b / step - Math.round(b / step)) < 1e-9, `back-off ${b} lighter than ${w} ${u}, on a plate step`);
+    if (w >= 50) ok(b / w >= 0.85 && b / w <= 0.95, `back-off about 90% (${w} → ${b} ${u})`);
   }
 })();
 // Exchange rates: PRO uses the BOJ selling rate (no card fee); the Store uses the BOJ midpoint plus about 2%
